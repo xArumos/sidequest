@@ -154,6 +154,30 @@ describe('Steam matcher', () => {
     expect(plain(result)).toEqual({ matched: [], ambiguous: [], unmatched: ['1', '2', '3', '4', '5', '6'] });
   });
 
+  it('matches identical accented titles', async () => {
+    const okami = await Game.create({ title: 'Ōkami HD' });
+    const result = await matchSteamGames([{ appId: '587620', name: 'Ōkami HD' }]);
+    expect(plain(result).matched).toEqual([{ appId: '587620', gameId: id(okami), method: 'title' }]);
+  });
+
+  it('matches titles that differ only by diacritics, case or Unicode form', async () => {
+    const [pokemon, eklund, cafe] = await Game.create([
+      { title: 'Pokémon Legends' },
+      { title: 'Eklünd Saga' }, // decomposed ü
+      { title: 'CAFÉ Manager' },
+    ]);
+    const result = await matchSteamGames([
+      { appId: '1', name: 'Pokemon Legends' },
+      { appId: '2', name: 'Eklünd Saga' }, // precomposed ü
+      { appId: '3', name: 'Café Manager' },
+    ]);
+    expect(plain(result).matched).toEqual([
+      { appId: '1', gameId: id(pokemon), method: 'title' },
+      { appId: '2', gameId: id(eklund), method: 'title' },
+      { appId: '3', gameId: id(cafe), method: 'title' },
+    ]);
+  });
+
   it('treats regex characters in names literally', async () => {
     await Game.create({ title: 'Game (Beta)' });
     const result = await matchSteamGames([{ appId: '1', name: '.*' }, { appId: '2', name: 'Game (Beta)' }]);

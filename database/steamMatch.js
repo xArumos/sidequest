@@ -66,12 +66,40 @@ function normalizeTitle(title, { stripEdition = true } = {}) {
 const escapeRegex = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const PREFIX_TOKENS = 2;
 
+// Combining diacritical marks (U+0300–U+036F) as a regex class, written with
+// literal characters because MongoDB's PCRE does not understand JS `\u` escapes.
+const COMBINING_MARKS = `[${String.fromCharCode(0x300)}-${String.fromCharCode(0x36f)}]*`;
+
+// Every BMP character that normalizeTitle() folds to a single other character,
+// grouped by that folded character: 'o' → 'òóôõöøōŏő…ÒÓ…ｏ'. Built once at load.
+const FOLD_VARIANTS = (() => {
+  const variants = new Map();
+  for (let code = 0x80; code <= 0xffff; code++) {
+    if (code >= 0xd800 && code <= 0xdfff) continue;
+    const char = String.fromCharCode(code);
+    const folded = normalizeTitle(char);
+    if (folded.length === 1 && folded !== char) variants.set(folded, (variants.get(folded) ?? '') + char);
+  }
+  return variants;
+})();
+
+// Regex source matching any raw spelling of one normalized character: the
+// character itself or any precomposed variant, followed by optional combining
+// marks (for decomposed text). Variants are letters/digits, so the class is safe.
+function foldedCharPattern(char) {
+  const variants = FOLD_VARIANTS.get(char);
+  return (variants ? `[${char}${variants}]` : escapeRegex(char)) + COMBINING_MARKS;
+}
+
 // A case-insensitive anchored regex matching raw catalog titles that start with
 // the first (up to) two tokens of an edition-stripped normalized title, allowing
-// any punctuation/symbols around and between them (e.g. "Marvel's", "Portal™ 2").
-// It only narrows the candidate set; the exact comparison happens in JS.
+// any punctuation/symbols around and between them (e.g. "Marvel's", "Portal™ 2")
+// and any diacritics or Unicode form on the letters (e.g. "Ōkami", "Pokémon"),
+// so every title that normalizes the same survives the prefilter. It only
+// narrows the candidate set; the exact comparison happens in JS.
 function prefixRegex(baseTitle) {
-  const tokens = baseTitle.split(' ').slice(0, PREFIX_TOKENS).map(escapeRegex);
+  const tokens = baseTitle.split(' ').slice(0, PREFIX_TOKENS)
+    .map(token => Array.from(token, foldedCharPattern).join(''));
   return new RegExp(`^[\\W_]*${tokens.join('[\\W_]+')}`, 'i');
 }
 
@@ -98,10 +126,12 @@ function pick(candidates, keyName, key) {
  * if one exists. Chosen over the `title` text index (`$text`) because `$text`
  * ORs every word of every leftover title (stemming, stop words) and would pull in
  * most of the catalog for common words, and over a new normalized-title field
- * because the regex prefilter needs no schema change or backfill. Known limit:
- * titles that differ only by diacritics between Steam and the catalog
- * ("Pokemon" vs "Pokémon") fail the prefilter and end up unmatched, which is the
- * safe failure.
+ * because the regex prefilter needs no schema change or backfill. The prefilter
+ * folds diacritics the same way normalizeTitle() does, so "Ōkami HD",
+ * "Pokemon"/"Pokémon" and decomposed accents all reach the exact comparison.
+ * Known limit: characters that normalize to several letters (ligatures such as
+ * "ﬁ") are matched only literally by the prefilter, so such titles can end up
+ * unmatched, which is the safe failure.
  *
  * @param {Array<{ appId: number|string, name?: string }>} ownedGames Normalized
  *   Steam GetOwnedGames entries. Entries with an invalid appId are ignored;
