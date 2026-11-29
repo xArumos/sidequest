@@ -170,6 +170,11 @@ function createSteamApi({ apiKey, fetch = globalThis.fetch, timeoutMs = DEFAULT_
     });
     const data = body.response;
     if (!data || data.game_count === undefined) throw fail('STEAM_PROFILE_PRIVATE', 'This Steam profile\'s game details are not public.');
+    // Steam omits `games` for an empty library. A nonzero count without the list
+    // is an incomplete response, not an empty library, so callers must not cache it.
+    if (!Array.isArray(data.games) && Number(data.game_count) !== 0) {
+      throw fail('STEAM_UNAVAILABLE', 'Steam reported owned games but returned no games list.');
+    }
     return (Array.isArray(data.games) ? data.games : []).map(game => ({
       appId: String(game.appid),
       name: typeof game.name === 'string' ? game.name : '',

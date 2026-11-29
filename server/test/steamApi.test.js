@@ -72,6 +72,12 @@ test('getOwnedGames returns [] for a public library with no games', async () => 
   assert.deepEqual(await client(fakeSteam([{ body: ownedGamesEmpty }])).getOwnedGames(STEAM_ID), []);
 });
 
+test('getOwnedGames maps a nonzero game_count without a games list to STEAM_UNAVAILABLE', async () => {
+  for (const response of [{ game_count: 2 }, { game_count: 2, games: null }, { game_count: 2, games: {} }]) {
+    await rejectsWith(client(fakeSteam([{ body: { response } }])).getOwnedGames(STEAM_ID), 'STEAM_UNAVAILABLE', 503);
+  }
+});
+
 test('getOwnedGames reports a private profile when Steam omits game_count', async () => {
   await rejectsWith(client(fakeSteam([{ body: ownedGamesPrivate }])).getOwnedGames(STEAM_ID), 'STEAM_PROFILE_PRIVATE', 403);
 });
