@@ -11,6 +11,7 @@ async function emptyApi(page) {
     const body = path.endsWith('/filters') ? { genres: [], platforms: [] }
       : path.endsWith('/games/top') ? { games: [], minCount: 3 }
       : path.startsWith('/api/games') ? { games: [], total: 0, page: 1, pages: 0 }
+      : path === '/api/steam' ? { steamId: null }
       : path === '/api/me/wishlist-visibility' ? { wishlistVisibility: 'private' }
       : path.startsWith('/api/users/') && !path.endsWith('/logs') && !path.endsWith('/wishlist') ? null
       : { logs: [], total: 0, page: 1, pages: 0 }
@@ -101,4 +102,32 @@ test('[TC-FE-BROWSER-07] displays the local Google option without configuration 
   await page.screenshot({ path: testInfo.outputPath('google-signin.png'), fullPage: true })
   await expect(page.getByText(/not configured|until the application is configured/i)).toHaveCount(0)
   await fitsViewport(page)
+})
+
+test('[PBI-23] starts Steam linking from the keyboard and renders a linked profile across viewports', async ({ page }, testInfo) => {
+  await emptyApi(page)
+  await page.route('**/api/auth/me', route => route.fulfill({ json: {
+    user: { id: 'steam-browser-user', displayName: 'SideQuest Player', email: 'player@example.test' },
+  } }))
+  let linked = false
+  await page.route('**/api/steam', route => route.fulfill({ json: linked
+    ? { steamId: '76561198000000001', personaName: 'LongSteamPersonaNameForSmallScreens'.repeat(3) }
+    : { steamId: null },
+  }))
+  await page.route('**/api/steam/connect', route => {
+    expect(route.request().method()).toBe('POST')
+    linked = true
+    return route.fulfill({ status: 303, headers: { location: '/profile?steam=linked' } })
+  })
+  await page.goto('/profile')
+  const steam = page.getByRole('region', { name: 'Steam account' })
+  const connect = steam.getByRole('button', { name: 'Connect Steam' })
+  await connect.focus()
+  await expect(connect).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/\/profile\?steam=linked$/)
+  await expect(steam.getByText('Connected to Steam.')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'SideQuest Player' })).toBeVisible()
+  await fitsViewport(page)
+  await steam.screenshot({ path: testInfo.outputPath('steam-account.png') })
 })

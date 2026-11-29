@@ -24,5 +24,6 @@ export function createApiMock() {
     userWishlist: vi.fn(async () => emptyLogs),
     steamConnection: vi.fn(async () => ({ steamId: null })),
     steamConnectUrl: '/api/steam/connect',
+    disconnectSteam: vi.fn(async () => null),
   }
 }
