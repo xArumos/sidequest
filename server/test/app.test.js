@@ -102,3 +102,57 @@ test('unconfigured authentication returns a clear 503 without creating a cookie'
   assert.equal((await response.json()).error.code, 'AUTH_NOT_CONFIGURED');
   assert.equal(response.headers.get('set-cookie'), null);
 });
+
+// Same-origin hosting for the demo tunnel (#94).
+async function serveWithFrontend(t, options = {}) {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sidequest-dist-'));
+  fs.mkdirSync(path.join(dir, 'assets'));
+  fs.writeFileSync(path.join(dir, 'index.html'), '<!doctype html><title>SideQuest</title>');
+  fs.writeFileSync(path.join(dir, 'assets', 'app-abc123.js'), 'console.log(1)');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const app = createApp({ frontendOrigin: 'https://sidequest.example', isDatabaseReady: async () => true, frontendDir: dir, ...options });
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+  return { app, base: `http://127.0.0.1:${server.address().port}` };
+}
+
+test('serves the built frontend with its own CSP and an index.html fallback', async (t) => {
+  const { base } = await serveWithFrontend(t);
+  for (const route of ['/', '/games/abc', '/users/u2/followers']) {
+    const response = await fetch(base + route, { headers: { Accept: 'text/html' } });
+    assert.equal(response.status, 200, route);
+    assert.match(await response.text(), /<title>SideQuest<\/title>/);
+    assert.equal(response.headers.get('cache-control'), 'no-cache');
+    const csp = response.headers.get('content-security-policy');
+    assert.match(csp, /default-src 'self'/);
+    assert.match(csp, /form-action 'self' https:\/\/steamcommunity\.com/);
+    assert.equal(response.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+  }
+  const asset = await fetch(`${base}/assets/app-abc123.js`);
+  assert.equal(asset.status, 200);
+  assert.match(asset.headers.get('cache-control'), /immutable/);
+});
+
+test('API routes keep JSON responses and the API CSP when the frontend is served', async (t) => {
+  const { base } = await serveWithFrontend(t);
+  const health = await fetch(`${base}/api/health`);
+  assert.deepEqual(await health.json(), { status: 'ok' });
+  assert.match(health.headers.get('content-security-policy'), /default-src 'none'/);
+  const missing = await fetch(`${base}/api/nope`, { headers: { Accept: 'text/html' } });
+  assert.equal(missing.status, 404);
+  assert.equal((await missing.json()).error.code, 'NOT_FOUND');
+  const asset = await fetch(`${base}/missing.png`, { headers: { Accept: 'image/png' } });
+  assert.equal(asset.status, 404);
+});
+
+test('trusts forwarded headers only from a loopback proxy when asked', async (t) => {
+  const { app } = await serveWithFrontend(t, { trustProxy: 'loopback' });
+  assert.equal(app.get('trust proxy fn')('127.0.0.1', 0), true);
+  assert.equal(app.get('trust proxy fn')('203.0.113.9', 0), false);
+  const { app: plain } = await serveWithFrontend(t);
+  assert.equal(plain.get('trust proxy fn')('127.0.0.1', 0), false);
+});
