@@ -12,6 +12,8 @@ import { useApi } from './services/useApi'
 import LoadState from './components/LoadState'
 import Pager from './components/Pager'
 import DeleteAccountSection from './components/DeleteAccount'
+import FollowSummary from './components/FollowSummary'
+import FollowListPage from './pages/FollowListPage'
 import { AdminPage, DeveloperAccess, DeveloperPage } from './pages/DeveloperPages'
 import { formatDate, ratingLabel, stars } from './utils/games'
 
@@ -564,6 +566,7 @@ function ProfilePage({ user, library }) {
   const profile = useApi(signal => api.myProfile(signal), [user.id])
   const person = profile.data?.user.id === user.id ? profile.data.user : user
   const history = useApi(signal => api.myLogs({ limit: 50 }, signal), [library.version])
+  const follows = useApi(signal => api.user(user.id, signal), [user.id])
   const counts = Object.values(library.statuses).reduce((total, status) => ({ ...total, [status]: (total[status] ?? 0) + 1 }), {})
   return <section className="content-section">
     <div className="profile-header card-panel"><div><p className="eyebrow">Profile</p>
@@ -571,6 +574,7 @@ function ProfilePage({ user, library }) {
       <LoadState loading={profile.loading} error={profile.error} onRetry={profile.reload}>
         {person.bio && <p>{person.bio}</p>}
       </LoadState>
+      {follows.data && <FollowSummary key={follows.data.user.id} person={follows.data.user} isSelf />}
       <p className="subtle-text"><Link to={`/users/${user.id}`}>View your public profile</Link></p></div>
       <Link to="/profile/edit" className="secondary-button">Edit profile</Link>
     </div>
@@ -731,7 +735,7 @@ function LibraryPage({ status, title, subtitle, emptyText, library, onError }) {
   )
 }
 
-function UserProfilePage() {
+function UserProfilePage({ isAuthenticated, viewerId }) {
   const { userId } = useParams()
   const profile = useApi(signal => api.user(userId, signal), [userId])
   const history = useApi(signal => api.userLogs(userId, { limit: 50 }, signal), [userId])
@@ -744,7 +748,8 @@ function UserProfilePage() {
   const person = profile.data.user
   return <section className="content-section">
     <div className="profile-header card-panel"><div><p className="eyebrow">Player</p>
-      <h1>{person.displayName}</h1>{person.username && <p>@{person.username}</p>}{person.bio && <p>{person.bio}</p>}</div></div>
+      <h1>{person.displayName}</h1>{person.username && <p>@{person.username}</p>}{person.bio && <p>{person.bio}</p>}
+      <FollowSummary key={person.id} person={person} isAuthenticated={isAuthenticated} isSelf={viewerId === person.id} /></div></div>
     <div className="list-grid">
       <div className="card-panel"><h2>Wishlist</h2>
         {wishlist.error?.code === 'WISHLIST_PRIVATE'
@@ -874,7 +879,9 @@ function App() {
           element={<GameDetailsPage isAuthenticated={isAuthenticated} userId={userProfile?.id} library={library} onError={setActionError} />}
         />
         <Route path="/rankings" element={<RankingsPage wishlistProps={wishlistProps} />} />
-        <Route path="/users/:userId" element={<UserProfilePage />} />
+        <Route path="/users/:userId" element={<UserProfilePage isAuthenticated={isAuthenticated} viewerId={accountId} />} />
+        <Route path="/users/:userId/followers" element={<FollowListPage key="followers" list="followers" />} />
+        <Route path="/users/:userId/following" element={<FollowListPage key="following" list="following" />} />
         <Route
           path="/profile"
           element={

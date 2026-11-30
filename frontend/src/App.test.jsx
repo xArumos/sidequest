@@ -185,6 +185,22 @@ it('[TC-WISH-01] shows a public wishlist and the player’s history', async () =
   expect(await screen.findByRole('link', { name: 'Celeste' })).toBeInTheDocument()
   expect(await screen.findByRole('link', { name: 'Hades' })).toBeInTheDocument()
 })
+it('[TC-FRIEND-01] follows another player from their profile', async () => {
+  auth.me.mockResolvedValue(user)
+  api.user.mockResolvedValue({ user: { id: 'u2', displayName: 'Other Player', username: null, avatarUrl: '', bio: '', wishlistVisibility: 'public', followerCount: 0, followingCount: 2, isFollowing: false } })
+  api.follow.mockResolvedValue({ isFollowing: true, followerCount: 1 })
+  visit('/users/u2')
+  await userEvent.click(await screen.findByRole('button', { name: 'Follow' }))
+  expect(api.follow).toHaveBeenCalledWith('u2')
+  expect(await screen.findByRole('link', { name: '1 follower' })).toHaveAttribute('href', '/users/u2/followers')
+})
+it('[TC-FRIEND-01] shows your own follow counts without a follow button', async () => {
+  auth.me.mockResolvedValue(user)
+  api.user.mockResolvedValue({ user: { id: user.id, displayName: user.displayName, followerCount: 5, followingCount: 2, isFollowing: false } })
+  visit('/profile')
+  expect(await screen.findByRole('link', { name: '5 followers' })).toHaveAttribute('href', `/users/${user.id}/followers`)
+  expect(screen.queryByRole('button', { name: 'Follow' })).not.toBeInTheDocument()
+})
 it('[TC-FE-PRIVACY-02] reports an unknown player', async () => {
   visit('/users/unknown')
   expect(await screen.findByRole('heading', { name: /player not found/i })).toBeInTheDocument()
