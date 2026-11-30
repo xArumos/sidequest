@@ -305,6 +305,14 @@ Achievement progress is fetched on first request and cached per user and game fo
 
 Unlike the other Steam data routes it never answers 503, so a game page never breaks because of Steam. It answers `200 { achievements: null }` when Steam is not configured, the owner has not linked Steam, their Steam profile is private, or no synced game matches `gameId`. If Steam fails with nothing cached it answers `200 { achievements: null, unavailable: true }`. Bad ids answer `400 INVALID_ID` and an unknown user `404 USER_NOT_FOUND`. See [docs/api.md](../docs/api.md#get-apiusersidgamesgameidachievements) for the full contract.
 
+`GET /api/users/:id/achievements?gameIds=a,b,c` (#53) is the batch form for profile history: up to 50 game ids, answering `{ achievements: { [gameId]: { unlocked, total, hasAchievements, stale? } } }`. It is served by the same router with the same visibility, link and privacy rules (the shared code is `steamOwner` and `loadProgress`), and loads at most four games at once through the shared `createSteamAchievements()`. Unmatched games and games whose progress Steam failed to give are left out, and every "nothing to show" case answers `{ achievements: {} }`. See [docs/api.md](../docs/api.md#get-apiusersidachievements).
+
+### Steam linking and persona
+
+`src/steam.js` links a Steam account with OpenID (`POST /api/steam/connect`, `GET /api/steam/callback`, `DELETE /api/steam`). Linking needs no API key. `GET /api/steam` answers `{ steamId: null }` when unlinked, or `{ steamId, personaName, avatarUrl, profileUrl }` (#40). The persona comes from `GetPlayerSummaries` and is cached in memory for 10 minutes per Steam ID. Without `STEAM_API_KEY`, or when the call fails, the persona fields are `null` and the request still succeeds; failures are not cached.
+
+`POST /api/steam/connect` is a native form POST. Without a session it redirects `303` to `${frontendOrigin}/login?next=%2Fprofile` instead of answering a JSON 401, and writes nothing (#110). The app-wide Origin check (`requireSameOrigin`) still runs first, so a cross-site POST answers `403 INVALID_ORIGIN`.
+
 ## Developer access and admin tools
 
 A user asks to become a developer of a game with `POST /api/games/:id/developer-requests`.
