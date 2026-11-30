@@ -210,8 +210,8 @@ The key is sent only as the `key` query parameter and is scrubbed from every err
 
 | Method | Route | Purpose |
 |---|---|---|
-| POST | `/api/steam/sync` | Fetch owned games from Steam and replace the user's cached library. Returns `{ syncedAt, gameCount }`. |
-| GET | `/api/steam/library` | The cached library, never calling Steam. `?sort=playtime` (default), `name` or `recent`; `?page`, `?limit` (max 100). Returns `{ games, total, page, pages, syncedAt }`. |
+| POST | `/api/steam/sync` | Fetch owned games from Steam and replace the user's cached library. Then matches every cached game to the catalog (`sidequest-database/steamMatch`). Returns `{ syncedAt, gameCount, matchedCount }`. |
+| GET | `/api/steam/library` | The cached library, never calling Steam. `?sort=playtime` (default), `name` or `recent`; `?page`, `?limit` (max 100); `?unmatched=1` lists only games with no catalog match. Returns `{ games, total, page, pages, syncedAt }`; each game has `gameId` (a SideQuest game id, or `null`) and `matchMethod` (`appId`, `title`, or `null`). |
 | GET | `/api/steam/achievements/:appId` | The user's progress on one game in their synced library: `{ appId, unlocked, total, hasAchievements, achievements, fetchedAt, stale }`. Each achievement has `apiName`, `name`, `description`, `iconUrl`, `hidden`, `unlocked` and `unlockedAt`. |
 
 Each user can sync once every 5 minutes; an earlier sync answers `429 STEAM_SYNC_COOLDOWN` with `retryAfter` (seconds) and a `Retry-After` header. A private profile answers `403 STEAM_PROFILE_PRIVATE` and releases the cooldown so the user can retry after fixing it; outages and rate limits keep it. Steam errors keep the cached library. A rejected key is logged and reported to clients as `503 STEAM_UNAVAILABLE`. Games missing from a sync are removed from the cache. Disconnecting Steam deletes the cache and the cooldown.

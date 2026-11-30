@@ -138,6 +138,6 @@ async function computeSteamCoverage({ pcPlatforms = PC_PLATFORMS, sampleSize = 1
 }
 
 module.exports = {
-  findGames, topGames, getGameById, getGameFilters, findGamesBySteamAppIds, computeSteamCoverage,
-  PC_PLATFORMS, SORTS: Object.keys(SORTS),
+  findGames, topGames, getGameById, getGameFilters, findGamesBySteamAppIds, normalizeSteamAppId,
+  computeSteamCoverage, PC_PLATFORMS, SORTS: Object.keys(SORTS),
 };
