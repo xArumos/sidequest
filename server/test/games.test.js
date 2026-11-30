@@ -39,6 +39,21 @@ describe('games API', () => {
     assert.deepEqual({ ...response.body, games: undefined }, { games: undefined, total: 4, page: 1, pages: 1 });
   });
 
+  test('counts only imports across the catalog independently of pagination and filters', async () => {
+    const imported = () => api.request('/games/catalog-summary');
+    assert.deepEqual((await imported()).body, { importedTotal: 0 });
+    await Game.create([
+      { igdbId: 100, title: 'Imported Adventure', coverUrl: 'https://images.igdb.com/igdb/image/upload/t_cover_big/co39vc.jpg' },
+      { igdbId: 101, title: 'Imported Puzzle' },
+    ]);
+    const search = await api.request('/games?q=Imported&limit=1&page=2');
+    assert.equal(search.body.games.length, 1);
+    assert.equal(search.body.total, 2);
+    assert.deepEqual((await imported()).body, { importedTotal: 2 });
+    await Game.deleteOne({ igdbId: 100 });
+    assert.deepEqual((await imported()).body, { importedTotal: 1 });
+  });
+
   test('searches, filters, and sorts together (TC-SORT-01, TC-SORT-03)', async () => {
     assert.deepEqual(titles(await api.request('/games?q=ha')), ['Hades', 'Halo']);
     assert.deepEqual(titles(await api.request('/games?genre=Indie&platform=PC&sort=top')), ['Hades', 'Celeste']);

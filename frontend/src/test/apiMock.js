@@ -13,6 +13,7 @@ const defaultProfile = {
 export function createApiMock() {
   return {
     games: vi.fn(async () => emptyGames),
+    gameCatalogSummary: vi.fn(async () => ({ importedTotal: 0 })),
     gameFilters: vi.fn(async () => ({ genres: [], platforms: [] })),
     topGames: vi.fn(async () => ({ games: [], minCount: 3 })),
     game: vi.fn(async () => { throw Object.assign(new Error('Game not found.'), { status: 404, code: 'GAME_NOT_FOUND' }) }),

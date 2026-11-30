@@ -10,6 +10,7 @@ async function emptyApi(page) {
     const path = new URL(route.request().url()).pathname
     const body = path.endsWith('/filters') ? { genres: [], platforms: [] }
       : path.endsWith('/games/top') ? { games: [], minCount: 3 }
+      : path === '/api/games/catalog-summary' ? { importedTotal: 0 }
       : path.startsWith('/api/games') ? { games: [], total: 0, page: 1, pages: 0 }
       : path === '/api/me/profile' ? { user: { id: 'synthetic-browser-user', displayName: 'Synthetic Browser Player',
         username: null, avatarUrl: '', bio: '', wishlistVisibility: 'private' } }
@@ -120,5 +121,39 @@ test('profile bio retains its accessible label when saved text is loaded', async
   await expect(bio).toHaveValue(user.bio)
   await bio.fill('')
   await expect(bio).toHaveValue('')
+  await fitsViewport(page)
+})
+
+test('catalog covers retain portrait proportions and the import total is independent of game search', async ({ page }) => {
+  await signedOut(page)
+  const games = ['Hades', 'Hollow Knight'].map((title, index) => ({
+    id: String(index + 1), title, genres: [], platforms: [], coverUrl: `/preview-cover-${index}.svg`,
+  }))
+  await page.route('**/preview-cover-*.svg', route => route.fulfill({
+    contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="264" height="352"><rect width="264" height="352" fill="#625b91"/></svg>',
+  }))
+  await page.route(/\/api\/games(?:\?|$)/, route => {
+    const search = new URL(route.request().url()).searchParams.get('q')
+    const matches = search ? games.filter(game => game.title.toLowerCase().includes(search.toLowerCase())) : games
+    return route.fulfill({ json: { games: matches, total: matches.length, page: 1, pages: 1 } })
+  })
+  await page.route('**/api/games/catalog-summary', route => route.fulfill({ json: { importedTotal: 500 } }))
+
+  await page.goto('/')
+  await expect(page.getByText('500 games', { exact: true })).toBeVisible()
+  await page.getByRole('link', { name: 'Discover games' }).click()
+  for (const game of games) {
+    const cover = page.getByRole('img', { name: game.title })
+    await cover.scrollIntoViewIfNeeded()
+    await expect(cover).toHaveAttribute('src', game.coverUrl)
+    await expect(cover).toHaveCSS('object-fit', 'contain')
+    const { width, height } = await cover.boundingBox()
+    expect(width / height).toBeCloseTo(0.75, 2)
+  }
+  await page.getByRole('searchbox').fill('Hades')
+  await expect(page.getByRole('heading', { name: 'Hollow Knight' })).toHaveCount(0)
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Home' }).click()
+  await expect(page.getByText('500 games', { exact: true })).toBeVisible()
   await fitsViewport(page)
 })
