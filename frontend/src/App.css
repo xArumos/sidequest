@@ -418,6 +418,19 @@ button:hover {
   color-scheme: dark;
 }
 
+.discovery-grid + .pager {
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem clamp(0.5rem, 2vw, 1rem);
+  margin-block-start: 4rem;
+}
+
+@media (max-width: 400px) {
+  .discovery-grid + .pager button {
+    padding-inline: 0.75rem;
+  }
+}
+
 .two-field-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

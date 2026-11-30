@@ -327,7 +327,7 @@ function GameDiscoveryPage({ wishlistProps }) {
         {results.data && <p role="status" className="subtle-text">{results.data.total} {results.data.total === 1 ? 'game' : 'games'} found</p>}
       </div>
       <LoadState loading={results.loading && !results.data} error={results.error} onRetry={results.reload}>
-        <div className="game-grid">
+        <div className="game-grid discovery-grid">
           {results.data?.games.length ? (
             results.data.games.map((game) => <GameCard key={game.id} game={game} {...wishlistProps(game.id)} />)
           ) : (
