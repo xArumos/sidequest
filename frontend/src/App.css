@@ -217,7 +217,7 @@
 
 .game-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
   gap: 1.2rem;
 }
 
@@ -242,9 +242,37 @@
   background: #12182a;
 }
 
+.game-grid > .game-card {
+  width: 100%;
+  max-width: 20rem;
+  justify-self: center;
+}
+
 .game-cover {
-  width: min(172.5px, 100%);
-  margin-inline: auto;
+  object-fit: cover;
+}
+
+.profile-game {
+  display: flex;
+  align-items: flex-start;
+  gap: .75rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.profile-cover {
+  flex: none;
+  width: 3rem;
+  aspect-ratio: 3 / 4;
+  object-fit: contain;
+  border-radius: .35rem;
+  background: #12182a;
+}
+
+.profile-cover.cover-fallback {
+  padding: .2rem;
+  font-size: .625rem;
+  text-align: center;
 }
 
 .detail-cover {
@@ -698,7 +726,6 @@ button:hover {
 .game-card h3, .ranking-copy h3, .community-panel strong, .profile-header h1 { overflow-wrap: anywhere; }
 .game-card-body { flex: 1; }
 .game-card-body > .text-link { margin-top: auto; }
-.game-grid { grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); }
 fieldset { border: 0; padding: 0; min-width: 0; display: grid; gap: 1rem; }
 .stack-form select { padding: .8rem; background: #0c111f; color: #f6f8ff; border: 1px solid #626b89; border-radius: .8rem; }
 button:disabled { cursor: not-allowed; opacity: .65; transform: none; }

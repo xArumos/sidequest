@@ -129,10 +129,13 @@ test('catalog covers retain portrait proportions and the import total is indepen
   const games = ['Hades', 'Hollow Knight'].map((title, index) => ({
     id: String(index + 1), title, genres: [], platforms: [], coverUrl: `/preview-cover-${index}.svg`,
   }))
-  await page.route('**/preview-cover-*.svg', route => route.fulfill({
-    contentType: 'image/svg+xml',
-    body: '<svg xmlns="http://www.w3.org/2000/svg" width="264" height="352"><rect width="264" height="352" fill="#625b91"/></svg>',
-  }))
+  await page.route('**/preview-cover-*.svg', route => {
+    const height = route.request().url().endsWith('-0.svg') ? 352 : 220
+    return route.fulfill({
+      contentType: 'image/svg+xml',
+      body: `<svg xmlns="http://www.w3.org/2000/svg" width="264" height="${height}"><rect width="264" height="${height}" fill="#625b91"/></svg>`,
+    })
+  })
   await page.route(/\/api\/games(?:\?|$)/, route => {
     const search = new URL(route.request().url()).searchParams.get('q')
     const matches = search ? games.filter(game => game.title.toLowerCase().includes(search.toLowerCase())) : games
@@ -147,9 +150,16 @@ test('catalog covers retain portrait proportions and the import total is indepen
     const cover = page.getByRole('img', { name: game.title })
     await cover.scrollIntoViewIfNeeded()
     await expect(cover).toHaveAttribute('src', game.coverUrl)
-    await expect(cover).toHaveCSS('object-fit', 'contain')
+    await expect(cover).toHaveCSS('object-fit', 'cover')
+    await expect.poll(() => cover.evaluate(image => image.naturalWidth)).toBe(264)
     const { width, height } = await cover.boundingBox()
     expect(width / height).toBeCloseTo(0.75, 2)
+    const card = page.getByRole('article').filter({ has: cover })
+    const cardBox = await card.boundingBox()
+    expect(cardBox.width - width).toBeLessThanOrEqual(2)
+    const headingBox = await card.getByRole('heading').boundingBox()
+    const coverBox = await cover.boundingBox()
+    expect(headingBox.y).toBeGreaterThanOrEqual(coverBox.y + height)
   }
   await page.getByRole('searchbox').fill('Hades')
   await expect(page.getByRole('heading', { name: 'Hollow Knight' })).toHaveCount(0)

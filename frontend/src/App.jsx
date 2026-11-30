@@ -503,9 +503,12 @@ function HistoryList({ logs, emptyText }) {
     {logs.map(log => (
       <article key={log.id} className="review-item">
         <div className="review-header">
-          <div>
-            <Link to={`/games/${log.game.id}`}><strong>{log.game.title}</strong></Link>
-            {log.rating && <p aria-label={`${log.rating} out of 5 stars`}>{stars(log.rating)}</p>}
+          <div className="profile-game">
+            <GameCover src={log.game.coverUrl} title={log.game.title} className="profile-cover" />
+            <div>
+              <Link to={`/games/${log.game.id}`}><strong>{log.game.title}</strong></Link>
+              {log.rating && <p aria-label={`${log.rating} out of 5 stars`}>{stars(log.rating)}</p>}
+            </div>
           </div>
           <span className="review-title">{[STATUS_LABELS[log.status], formatDate(log.updatedAt)].filter(Boolean).join(' · ')}</span>
         </div>
@@ -676,7 +679,12 @@ function UserProfilePage() {
           ? <p role="status">This wishlist is private.</p>
           : <LoadState loading={wishlist.loading} error={wishlist.error} onRetry={wishlist.reload}>
             {wishlist.data?.logs.length
-              ? <ul>{wishlist.data.logs.map(({ game }) => <li key={game.id}><Link to={`/games/${game.id}`}>{game.title}</Link></li>)}</ul>
+              ? <ul>{wishlist.data.logs.map(({ game }) => <li key={game.id}>
+                <div className="profile-game">
+                  <GameCover src={game.coverUrl} title={game.title} className="profile-cover" />
+                  <Link to={`/games/${game.id}`}>{game.title}</Link>
+                </div>
+              </li>)}</ul>
               : <p className="subtle-text">Nothing on this wishlist yet.</p>}
           </LoadState>}
       </div>

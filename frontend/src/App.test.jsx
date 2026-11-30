@@ -351,3 +351,15 @@ it.each(['/games', '/rankings', `/games/${celeste.id}`, '/wishlist', '/backlog']
     expect(screen.getByRole('img', { name: 'Artwork unavailable for Hades' })).toBeInTheDocument()
   },
 )
+
+it('renders artwork in personal and public game history', async () => {
+  auth.me.mockResolvedValue(user)
+  const logs = [{ id: 'log-1', game: withCover, status: 'played' }]
+  api.myLogs.mockResolvedValue({ logs, pages: 1 })
+  api.user.mockResolvedValue({ user })
+  api.userLogs.mockResolvedValue({ logs, pages: 1 })
+  visit('/profile')
+  expect(await screen.findByRole('img', { name: 'Hades' })).toHaveAttribute('src', igdbCover)
+  await userEvent.click(screen.getByRole('link', { name: 'View your public profile' }))
+  expect(await screen.findByRole('img', { name: 'Hades' })).toHaveAttribute('src', igdbCover)
+})
