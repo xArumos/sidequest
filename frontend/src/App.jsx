@@ -154,10 +154,6 @@ function LandingPage({ isAuthenticated, wishlistProps }) {
         </div>
 
         <div className="hero-spotlight">
-          <div className="mini-panel">
-            <span className="status-dot" />
-            Your next adventure
-          </div>
           <div className="stat-block">
             <strong>Discover</strong>
             <span>Find your next favorite</span>
