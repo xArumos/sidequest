@@ -903,7 +903,7 @@ Errors:
 
 ### GET /api/users/:id/games/:gameId/achievements
 
-Added in #PRNUM (issue #51, PBI-26).
+Added in #128 (issue #51, PBI-26).
 
 Returns a user's Steam achievement progress for one SideQuest game, for showing beside their rating on game pages and profiles.
 The game is looked up in the user's synced Steam library by its catalog match (`gameId`), so callers never need a Steam app ID.
