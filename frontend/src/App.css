@@ -882,8 +882,14 @@ button:disabled { cursor: not-allowed; opacity: .65; transform: none; }
 .steam-achievements li > div { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
 .steam-achievements li.locked img { opacity: .6; }
 .steam-achievements li.unlocked .steam-achievement-state { color: #86efac; }
+.steam-progress-panel { margin: .75rem 0; }
+.steam-progress-bar { width: 100%; max-width: 24rem; height: .75rem; accent-color: #86efac; }
+.steam-unlocked summary { cursor: pointer; margin-bottom: .5rem; color: #d5dbff; }
+.achievement-badge { display: inline-block; margin-top: .25rem; padding: .1rem .5rem; border-radius: 999px; background: rgba(134, 239, 172, .12); color: #bbf7d0; font-size: .85rem; }
+.steam-game-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; flex-shrink: 0; }
+.steam-game-actions .secondary-button { padding: .5rem .9rem; }
 @media (max-width: 640px) {
   .steam-game-row { flex-wrap: wrap; }
-  .steam-game-row > .secondary-button { margin-inline-start: 2.75rem; }
+  .steam-game-row > .secondary-button, .steam-game-actions { margin-inline-start: 2.75rem; }
   .steam-achievements-panel { margin-inline-start: 0; }
 }
