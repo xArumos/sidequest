@@ -148,23 +148,62 @@ function DeveloperReview({ review, onRemoved }) {
   </article>
 }
 
-const NO_FILTERS = { sort: 'newest', minRating: '', maxRating: '', from: '', to: '', hasText: '' }
+// Filter defaults. Only values that differ from these are written to the URL.
+const NO_FILTERS = { gameId: '', sort: 'newest', minRating: '', maxRating: '', from: '', to: '', hasText: '' }
+const FILTER_KEYS = Object.keys(NO_FILTERS)
+const DATE = /^\d{4}-\d{2}-\d{2}$/
 
-// Reviews of the signed-in developer's games, with filters (PBI-32, PBI-33). A
-// minimal page; the full dashboard is planned separately.
+// Reads the filters and page from the query string. Values the controls cannot show
+// fall back to the defaults, so a hand-edited or stale link still works (#75).
+function readFilters(params) {
+  const get = name => params.get(name) ?? ''
+  const rating = name => (RATINGS.includes(Number(get(name))) ? get(name) : '')
+  const date = name => (DATE.test(get(name)) ? get(name) : '')
+  const page = Number(get('page'))
+  return {
+    filters: {
+      gameId: get('gameId'),
+      sort: REVIEW_SORTS.some(([value]) => value === get('sort')) ? get('sort') : NO_FILTERS.sort,
+      minRating: rating('minRating'),
+      maxRating: rating('maxRating'),
+      from: date('from'),
+      to: date('to'),
+      hasText: ['true', 'false'].includes(get('hasText')) ? get('hasText') : '',
+    },
+    page: Number.isInteger(page) && page > 1 ? page : 1,
+  }
+}
+
+function writeFilters(filters, page) {
+  const params = new URLSearchParams()
+  for (const name of FILTER_KEYS) if (filters[name] && filters[name] !== NO_FILTERS[name]) params.set(name, filters[name])
+  if (page > 1) params.set('page', String(page))
+  return params
+}
+
+// Reviews of the signed-in developer's games, with filters (PBI-32, PBI-33). The
+// filters and page live in the query string, so a filtered view can be shared,
+// bookmarked or reloaded (#75).
 export function DeveloperPage({ games }) {
-  const [searchParams] = useSearchParams()
-  const [filters, setFilters] = useState(() => ({ ...NO_FILTERS, gameId: searchParams.get('gameId') ?? '' }))
-  const [page, setPage] = useState(1)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const { filters, page } = readFilters(searchParams)
+  // Every filter and the page, normalised; it stands in for them as the load dependency.
+  const key = writeFilters(filters, page).toString()
   const [success, setSuccess] = useState(null)
   const problem = filters.minRating && filters.maxRating && Number(filters.minRating) > Number(filters.maxRating)
     ? 'The minimum rating must not be above the maximum.'
     : filters.from && filters.to && filters.from > filters.to ? 'The start date must not be after the end date.' : ''
   const reviews = useApi(signal => (problem ? Promise.resolve(null) : api.devReviews({ ...filters, page, limit: 20 }, signal)),
-    [filters, page, problem])
-  // Any new query makes an earlier success message stale.
-  const query = (nextFilters, nextPage = 1) => { setFilters(nextFilters); setPage(nextPage); setSuccess(null) }
+    [key, problem])
+  // Any new query makes an earlier success message stale. Edits replace the history
+  // entry instead of adding one per change.
+  const query = (nextFilters, nextPage = 1) => {
+    setSearchParams(writeFilters(nextFilters, nextPage), { replace: true })
+    setSuccess(null)
+  }
   const change = name => event => query({ ...filters, [name]: event.target.value })
+  const filtered = FILTER_KEYS.some(name => filters[name] !== NO_FILTERS[name])
+  const clear = () => query(NO_FILTERS)
   const myGames = games.data?.games ?? []
 
   function onRemoved() {
@@ -213,7 +252,7 @@ export function DeveloperPage({ games }) {
           </div>
         </div>
         <div className="inline-actions">
-          <button type="button" className="secondary-button" onClick={() => query({ ...NO_FILTERS, gameId: '' })}>Reset filters</button>
+          {filtered && <button type="button" className="secondary-button" onClick={clear}>Clear filters</button>}
           {reviews.data && <p role="status" className="subtle-text">{reviews.data.total} {reviews.data.total === 1 ? 'review' : 'reviews'} found</p>}
         </div>
         <ActionStatus message={success} />
@@ -223,7 +262,10 @@ export function DeveloperPage({ games }) {
               <div className="review-list">
                 {reviews.data?.reviews.length
                   ? reviews.data.reviews.map(review => <DeveloperReview key={review.id} review={review} onRemoved={onRemoved} />)
-                  : <p className="subtle-text">No reviews match these filters.</p>}
+                  : <div className="empty-state">
+                    <p className="subtle-text">No reviews match these filters.</p>
+                    {filtered && <button type="button" className="link-button" onClick={clear}>Clear all filters</button>}
+                  </div>}
               </div>
               <Pager page={page} pages={reviews.data?.pages} onPage={next => query(filters, next)} />
             </LoadState>

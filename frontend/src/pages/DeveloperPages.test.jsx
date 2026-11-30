@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation, useNavigationType } from 'react-router-dom'
 import { vi } from 'vitest'
 import App from '../App'
 import { auth, ApiError } from '../services/auth'
@@ -22,8 +22,14 @@ const review = {
   user: { id: 'u2', displayName: 'Spammer', username: null, avatarUrl: '' }, game: { id: celeste.id, title: 'Celeste' },
 }
 const lastCall = mock => mock.mock.calls.at(-1)[0]
+// Shows the router's current query string and how the app got there.
+function Probe() {
+  return <output data-testid="probe" data-search={useLocation().search} data-navigation={useNavigationType()} hidden />
+}
+const probe = () => screen.getByTestId('probe')
+const location = () => ({ search: probe().dataset.search })
 function visit(path) {
-  render(<MemoryRouter initialEntries={[path]}><App /></MemoryRouter>)
+  render(<MemoryRouter initialEntries={[path]}><App /><Probe /></MemoryRouter>)
 }
 beforeEach(() => {
   vi.resetAllMocks()
@@ -101,8 +107,70 @@ describe('developer reviews page (TC-DEV-02, TC-DEV-03)', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('minimum rating must not be above the maximum')
     expect(api.devReviews.mock.calls.length).toBe(calls)
 
-    await userEvent.click(screen.getByRole('button', { name: 'Reset filters' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
     await waitFor(() => expect(lastCall(api.devReviews)).toMatchObject({ gameId: '', minRating: '', maxRating: '', sort: 'newest' }))
+  })
+
+  it('writes every filter and the page to the URL without adding history entries (#75)', async () => {
+    api.devReviews.mockResolvedValue({ reviews: [review], total: 30, page: 1, pages: 2 })
+    visit('/dev')
+    await screen.findByText('Spam link.')
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).not.toBeInTheDocument()
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Game' }), celeste.id)
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Sort reviews' }), 'highest')
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Minimum rating' }), '2')
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Maximum rating' }), '4')
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Written text' }), 'false')
+    await userEvent.type(screen.getByLabelText('From'), '2026-01-01')
+    await userEvent.type(screen.getByLabelText('To'), '2026-06-30')
+    await userEvent.click(screen.getByRole('button', { name: 'Next' }))
+    const params = new URLSearchParams(location().search)
+    expect(Object.fromEntries(params)).toEqual({ gameId: celeste.id, sort: 'highest', minRating: '2', maxRating: '4',
+      hasText: 'false', from: '2026-01-01', to: '2026-06-30', page: '2' })
+    expect(lastCall(api.devReviews)).toMatchObject({ gameId: celeste.id, sort: 'highest', minRating: '2', maxRating: '4',
+      hasText: 'false', from: '2026-01-01', to: '2026-06-30', page: 2 })
+    // Edits replace the current history entry instead of pushing new ones.
+    expect(probe().dataset.navigation).toBe('REPLACE')
+
+    // Changing a filter returns to the first page.
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Sort reviews' }), 'oldest')
+    expect(new URLSearchParams(location().search).get('page')).toBeNull()
+  })
+
+  it('restores filters from a deep link and validates them (#75)', async () => {
+    visit(`/dev?gameId=${celeste.id}&sort=lowest&minRating=3&hasText=true&from=2026-02-01&to=2026-03-01&page=3&junk=1`)
+    expect(await screen.findByText('Spam link.')).toBeInTheDocument()
+    expect(lastCall(api.devReviews)).toMatchObject({ gameId: celeste.id, sort: 'lowest', minRating: '3', maxRating: '',
+      hasText: 'true', from: '2026-02-01', to: '2026-03-01', page: 3 })
+    expect(screen.getByRole('combobox', { name: 'Game' })).toHaveValue(celeste.id)
+    expect(screen.getByRole('combobox', { name: 'Sort reviews' })).toHaveValue('lowest')
+    expect(screen.getByRole('combobox', { name: 'Minimum rating' })).toHaveValue('3')
+    expect(screen.getByRole('combobox', { name: 'Written text' })).toHaveValue('true')
+    expect(screen.getByLabelText('From')).toHaveValue('2026-02-01')
+    expect(screen.getByLabelText('To')).toHaveValue('2026-03-01')
+    expect(screen.getByRole('button', { name: 'Clear filters' })).toBeInTheDocument()
+  })
+
+  it('ignores values the controls cannot show and keeps date validation from the URL (#75)', async () => {
+    visit('/dev?sort=sideways&minRating=9&hasText=maybe&from=2026-05-01&to=2026-04-01&page=-2')
+    expect(await screen.findByRole('alert')).toHaveTextContent('start date must not be after the end date')
+    expect(api.devReviews).not.toHaveBeenCalled()
+    expect(screen.getByRole('combobox', { name: 'Sort reviews' })).toHaveValue('newest')
+    expect(screen.getByRole('combobox', { name: 'Minimum rating' })).toHaveValue('')
+    await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+    await waitFor(() => expect(lastCall(api.devReviews)).toMatchObject({ sort: 'newest', from: '', to: '', page: 1 }))
+    expect(location().search).toBe('')
+  })
+
+  it('clears filters from the empty results state (#75)', async () => {
+    api.devReviews.mockResolvedValue({ reviews: [], total: 0, page: 1, pages: 0 })
+    visit('/dev?minRating=5&hasText=true')
+    expect(await screen.findByText('No reviews match these filters.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Clear all filters' }))
+    await waitFor(() => expect(location().search).toBe(''))
+    expect(lastCall(api.devReviews)).toMatchObject({ minRating: '', hasText: '' })
+    expect(screen.queryByRole('button', { name: /clear (all )?filters/i })).not.toBeInTheDocument()
+    expect(screen.getByText('No reviews match these filters.')).toBeInTheDocument()
   })
 
   it('removes a review with a reason and reloads the list', async () => {
