@@ -156,11 +156,11 @@ function LandingPage({ isAuthenticated, wishlistProps }) {
         <div className="hero-spotlight">
           <div className="stat-block">
             <strong>Discover</strong>
-            <span>Find your next favorite</span>
+            <span>Find your next favorite game.</span>
           </div>
           <div className="stat-block accent">
-            <strong>Keep track</strong>
-            <span>Your gaming journey, together</span>
+            <strong>Build your game library</strong>
+            <span>Save games to your wishlist and track what you’ve played.</span>
           </div>
         </div>
       </section>
