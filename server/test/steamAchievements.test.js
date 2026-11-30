@@ -279,3 +279,27 @@ test('a profile found private by sync hides cached achievements until a sync suc
   assert.equal(shown.status, 200);
   assert.equal(shown.body.unlocked, 1);
 });
+
+// #143 (from #126): the other private case. The profile is public but its game
+// details aren't, so GetOwnedGames fails while GetPlayerSummaries succeeds.
+test('private game details found by sync hide cached achievements, and a later sync restores the same cache', async () => {
+  const before = await achievements();
+  assert.equal(before.status, 200);
+
+  ownedGames = () => { throw new SteamApiError('STEAM_PROFILE_PRIVATE', 'This Steam profile\'s game details are not public.'); };
+  summaries = [{ steamId: ALICE_STEAM, personaName: 'alice', avatarUrl: '', profileUrl: '', visibility: 'public' }];
+  const sync = await api.request('/steam/sync', { method: 'POST', cookie: alice.cookie });
+  assert.equal(sync.status, 403);
+  assert.equal(sync.body.error.privacy, 'gameDetails');
+
+  const hidden = await achievements();
+  assert.equal(hidden.status, 403, 'the fresh cache is not served');
+  assert.deepEqual(hidden.body.error, sync.body.error);
+
+  ownedGames = [{ appId, name: 'Hades', playtimeMinutes: 10, lastPlayedAt: null, iconUrl: '' }];
+  assert.equal((await api.request('/steam/sync', { method: 'POST', cookie: alice.cookie })).status, 200);
+  const restored = await achievements();
+  assert.equal(restored.status, 200);
+  assert.deepEqual(restored.body, before.body, 'the original cached body comes back');
+  assert.equal(progressCalls(), 1, 'without fetching progress again');
+});
