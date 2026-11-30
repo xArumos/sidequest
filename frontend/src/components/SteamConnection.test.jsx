@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { api } from '../services/api'
@@ -113,4 +113,110 @@ it('[TC-STEAM-02] keeps the linked account visible if disconnection fails', asyn
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not disconnect Steam.')
   expect(screen.getByText('Steam ID ' + steamId)).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Disconnect Steam' })).toBeEnabled()
+})
+
+function steamError(status, code, message, extra = {}) {
+  return Object.assign(new Error(message), { status, code, details: { code, message, ...extra } })
+}
+
+async function linkedVisit() {
+  api.steamConnection.mockResolvedValue({ steamId })
+  const user = visit()
+  return { user, sync: await screen.findByRole('button', { name: 'Sync library' }) }
+}
+
+it('[TC-STEAM-03] syncs the library, reports counts and reloads the library panel', async () => {
+  let finish
+  api.syncSteam.mockReturnValue(new Promise(resolve => { finish = resolve }))
+  const { user, sync } = await linkedVisit()
+  expect(screen.getByRole('heading', { name: 'Steam library' })).toBeInTheDocument()
+  await waitFor(() => expect(api.steamLibrary).toHaveBeenCalledTimes(1))
+  await user.click(sync)
+  await user.click(sync)
+  expect(api.syncSteam).toHaveBeenCalledTimes(1)
+  expect(sync).toBeDisabled()
+  finish({ syncedAt: '2026-11-30T12:00:00.000Z', gameCount: 42, matchedCount: 17 })
+  expect(await screen.findByText('Synced 42 games, 17 matched.')).toHaveAttribute('aria-live', 'polite')
+  expect(sync).toBeEnabled()
+  await waitFor(() => expect(api.steamLibrary).toHaveBeenCalledTimes(2))
+})
+
+it('[TC-STEAM-03] explains the sync cooldown in minutes', async () => {
+  api.syncSteam.mockRejectedValue(steamError(429, 'STEAM_SYNC_COOLDOWN', 'Synced recently.', { retryAfter: 241 }))
+  const { user, sync } = await linkedVisit()
+  await user.click(sync)
+  expect(await screen.findByRole('alert')).toHaveTextContent('Synced recently — try again in 5 min.')
+})
+
+it('[#55] shows Steam privacy steps for a private profile and Try again re-runs the sync', async () => {
+  api.syncSteam.mockRejectedValueOnce(steamError(403, 'STEAM_PROFILE_PRIVATE',
+    'Your Steam game details are private. In Steam, open Edit Profile → Privacy Settings, set "Game details" to Public, then try again.',
+    { privacy: 'gameDetails' }))
+  const { user, sync } = await linkedVisit()
+  await user.click(sync)
+  const help = await screen.findByRole('alert')
+  expect(help).toHaveTextContent('Your Steam game details are private.')
+  expect(help).toHaveTextContent('Privacy Settings')
+  expect(help).toHaveTextContent('Set Game details to Public')
+  expect(help).toHaveTextContent('Always keep my total playtime private')
+  expect(help).not.toHaveTextContent('My profile')
+  expect(within(help).getByRole('link', { name: 'Open Steam privacy settings' }))
+    .toHaveAttribute('href', 'https://steamcommunity.com/my/edit/settings')
+  api.syncSteam.mockResolvedValueOnce({ syncedAt: '2026-11-30T12:00:00.000Z', gameCount: 1, matchedCount: 0 })
+  await user.click(within(help).getByRole('button', { name: 'Try again' }))
+  expect(api.syncSteam).toHaveBeenCalledTimes(2)
+  expect(await screen.findByText('Synced 1 game, 0 matched.')).toBeInTheDocument()
+  expect(screen.queryByText('Open Steam privacy settings')).toBeNull()
+})
+
+it('[#55] asks for a public profile too when the whole profile is private', async () => {
+  api.syncSteam.mockRejectedValue(steamError(403, 'STEAM_PROFILE_PRIVATE', 'Your Steam profile is private.', { privacy: 'profile' }))
+  const { user, sync } = await linkedVisit()
+  await user.click(sync)
+  expect(await screen.findByRole('alert')).toHaveTextContent('Set My profile to Public')
+})
+
+it('[#55] shows the privacy steps when the library is hidden by an earlier private sync', async () => {
+  api.steamLibrary.mockRejectedValue(steamError(403, 'STEAM_PROFILE_PRIVATE', 'Your Steam game details are private.', { privacy: 'gameDetails' }))
+  await linkedVisit()
+  expect(await screen.findByRole('link', { name: 'Open Steam privacy settings' })).toBeInTheDocument()
+  expect(screen.getByText(/Your Steam library is hidden/)).toBeInTheDocument()
+})
+
+it.each([
+  ['an outage', steamError(503, 'STEAM_UNAVAILABLE', 'Steam is unavailable right now.')],
+  ['a network failure', Object.assign(new Error('Cannot reach SideQuest.'), { status: 0 })],
+])('[TC-STEAM-04] reports %s during sync without hiding the account', async (_label, error) => {
+  api.syncSteam.mockRejectedValue(error)
+  const { user, sync } = await linkedVisit()
+  await user.click(sync)
+  expect(await screen.findByText('Steam is unavailable right now. Try again later.')).toHaveAttribute('role', 'alert')
+  expect(screen.getByText('Steam ID ' + steamId)).toBeInTheDocument()
+  expect(sync).toBeEnabled()
+})
+
+it('[TC-STEAM-04] rechecks the connection when sync finds Steam is no longer linked', async () => {
+  api.syncSteam.mockRejectedValue(steamError(409, 'STEAM_NOT_LINKED', 'Link a Steam account first.'))
+  const { user, sync } = await linkedVisit()
+  api.steamConnection.mockResolvedValue({ steamId: null })
+  await user.click(sync)
+  expect(await screen.findByRole('button', { name: 'Connect Steam' })).toBeEnabled()
+  expect(screen.queryByRole('button', { name: 'Sync library' })).toBeNull()
+  expect(screen.queryByRole('heading', { name: 'Steam library' })).toBeNull()
+})
+
+it('[TC-STEAM-04] hides sync and the library when Steam is disabled on the server', async () => {
+  api.steamConnection.mockRejectedValue(steamError(503, 'STEAM_UNAVAILABLE', 'Steam features are not configured.'))
+  visit()
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not check your Steam connection')
+  expect(screen.queryByRole('button', { name: 'Sync library' })).toBeNull()
+  expect(screen.queryByRole('heading', { name: 'Steam library' })).toBeNull()
+  expect(api.steamLibrary).not.toHaveBeenCalled()
+})
+
+it('[PBI-24] does not offer sync or the library before Steam is linked', async () => {
+  visit()
+  await screen.findByRole('button', { name: 'Connect Steam' })
+  expect(screen.queryByRole('button', { name: 'Sync library' })).toBeNull()
+  expect(api.steamLibrary).not.toHaveBeenCalled()
 })

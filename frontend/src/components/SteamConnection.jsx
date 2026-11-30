@@ -2,6 +2,10 @@ import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { api } from '../services/api'
 import { useApi } from '../services/useApi'
+import {
+  STEAM_PRIVACY_SETTINGS_URL, STEAM_UNAVAILABLE_MESSAGE, cooldownMinutes, isSteamUnavailable, secureUrl,
+} from '../utils/steam'
+import SteamLibrary from './SteamLibrary'
 
 const messages = {
   cancelled: 'Steam sign-in was cancelled.',
@@ -10,10 +14,29 @@ const messages = {
   'in-use': 'That Steam account is already connected to another SideQuest account.',
 }
 
-function secureUrl(value) {
-  return typeof value === 'string' && URL.canParse(value) && new URL(value).protocol === 'https:'
-    ? value
-    : undefined
+// What to show for a failed sync. Private profiles get their own help panel (#55).
+function syncErrorMessage(error) {
+  if (error.code === 'STEAM_SYNC_COOLDOWN') return `Synced recently — try again in ${cooldownMinutes(error)} min.`
+  if (error.code === 'STEAM_NOT_LINKED') return 'Steam is no longer connected to your account. Connect it again to sync.'
+  if (isSteamUnavailable(error)) return STEAM_UNAVAILABLE_MESSAGE
+  return error.message
+}
+
+function PrivacyHelp({ error, onRetry, retrying }) {
+  return <div className="steam-privacy" role="alert">
+    <p>{error.message || 'Your Steam game details are private, so SideQuest cannot read your library.'}</p>
+    <ol>
+      <li>In Steam, open your <strong>Profile</strong> and choose <strong>Edit Profile</strong>.</li>
+      <li>Open <strong>Privacy Settings</strong>.</li>
+      {error.details?.privacy === 'profile' && <li>Set <strong>My profile</strong> to <strong>Public</strong>.</li>}
+      <li>Set <strong>Game details</strong> to <strong>Public</strong>.</li>
+      <li>To share playtime, also uncheck <strong>Always keep my total playtime private</strong>.</li>
+    </ol>
+    <div className="inline-actions">
+      <a href={STEAM_PRIVACY_SETTINGS_URL} target="_blank" rel="noopener noreferrer">Open Steam privacy settings</a>
+      <button type="button" className="secondary-button" disabled={retrying} onClick={onRetry}>Try again</button>
+    </div>
+  </div>
 }
 
 export default function SteamConnection() {
@@ -23,6 +46,10 @@ export default function SteamConnection() {
   const [disconnecting, setDisconnecting] = useState(false)
   const [disconnected, setDisconnected] = useState(false)
   const [error, setError] = useState('')
+  const [syncing, setSyncing] = useState(false)
+  const [syncResult, setSyncResult] = useState(null)
+  const [syncError, setSyncError] = useState(null)
+  const [libraryVersion, setLibraryVersion] = useState(0)
   const account = disconnected ? null : data
   const result = params.get('steam')
   const callbackMessage = Object.hasOwn(messages, result) ? messages[result] : ''
@@ -50,6 +77,22 @@ export default function SteamConnection() {
     setConnecting(true)
   }
 
+  async function sync() {
+    if (syncing) return
+    setSyncing(true)
+    setSyncResult(null)
+    setSyncError(null)
+    try {
+      setSyncResult(await api.syncSteam())
+      setLibraryVersion(version => version + 1)
+    } catch (error) {
+      setSyncError(error)
+      if (error.code === 'STEAM_NOT_LINKED') reload()
+    } finally {
+      setSyncing(false)
+    }
+  }
+
   async function disconnect() {
     if (disconnecting || !window.confirm('Disconnect Steam from your SideQuest account?')) return
     setDisconnecting(true)
@@ -57,6 +100,8 @@ export default function SteamConnection() {
     try {
       await api.disconnectSteam()
       setDisconnected(true)
+      setSyncResult(null)
+      setSyncError(null)
       if (params.has('steam')) {
         const next = new URLSearchParams(params)
         next.delete('steam')
@@ -69,7 +114,10 @@ export default function SteamConnection() {
     }
   }
 
-  return (
+  const linked = !loading && !statusError && Boolean(account?.steamId)
+  const privateProfile = syncError?.code === 'STEAM_PROFILE_PRIVATE'
+
+  return (<>
     <section className="card-panel" aria-labelledby="steam-account-heading">
       <h2 id="steam-account-heading">Steam account</h2>
       <div role="status">
@@ -96,9 +144,21 @@ export default function SteamConnection() {
             {profileUrl && <p><a href={profileUrl} referrerPolicy="no-referrer">View Steam profile</a></p>}
           </div>
         </div>
-        <button type="button" className="secondary-button" disabled={disconnecting} onClick={disconnect}>
-          Disconnect Steam
-        </button>
+        <div className="inline-actions">
+          <button type="button" className="primary-button" disabled={syncing || disconnecting} onClick={sync}>
+            {syncing ? 'Syncing…' : 'Sync library'}
+          </button>
+          <button type="button" className="secondary-button" disabled={disconnecting} onClick={disconnect}>
+            Disconnect Steam
+          </button>
+        </div>
+        <div role="status" aria-live="polite" className="steam-sync-status">
+          {syncing && 'Syncing your Steam library…'}
+          {syncResult && `Synced ${syncResult.gameCount} ${syncResult.gameCount === 1 ? 'game' : 'games'}, ${syncResult.matchedCount} matched.`}
+        </div>
+        {syncError && (privateProfile
+          ? <PrivacyHelp error={syncError} onRetry={sync} retrying={syncing} />
+          : <p role="alert">{syncErrorMessage(syncError)}</p>)}
       </> : <>
         {result === 'linked' && <p role="alert">
           SideQuest could not confirm the Steam connection.{' '}
@@ -110,5 +170,6 @@ export default function SteamConnection() {
         </form>
       </>)}
     </section>
-  )
+    {linked && <SteamLibrary version={libraryVersion} onPrivate={setSyncError} />}
+  </>)
 }
