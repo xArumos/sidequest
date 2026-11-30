@@ -105,7 +105,7 @@ describe('wishlist, backlog, and profile history API', () => {
     const response = await api.request('/me/profile', { cookie: alice.cookie });
     assert.equal(response.status, 200);
     assert.deepEqual(response.body.user, {
-      id: alice.id, displayName: 'alice', username: null, avatarUrl: '', bio: '', wishlistVisibility: 'private',
+      id: alice.id, displayName: 'alice', username: null, avatarUrl: '', bio: '', wishlistVisibility: 'private', activityVisibility: 'public',
     });
     assert.doesNotMatch(JSON.stringify(response.body), /example\.com|googleId|passwordHash/);
   });
@@ -117,9 +117,12 @@ describe('wishlist, backlog, and profile history API', () => {
     });
     assert.equal(response.status, 200);
     assert.deepEqual(response.body.user, {
-      id: alice.id, displayName: 'Alice Player', username: null, avatarUrl: '', bio: 'Puzzle games.', wishlistVisibility: 'private',
+      id: alice.id, displayName: 'Alice Player', username: null, avatarUrl: '', bio: 'Puzzle games.', wishlistVisibility: 'private', activityVisibility: 'public',
     });
-    assert.deepEqual((await api.request(`/users/${alice.id}`)).body, response.body);
+    // The public profile adds follow counts (#104) to the same profile fields.
+    const { followerCount, followingCount, isFollowing, ...publicFields } = (await api.request(`/users/${alice.id}`)).body.user;
+    assert.deepEqual(publicFields, response.body.user);
+    assert.deepEqual({ followerCount, followingCount, isFollowing }, { followerCount: 0, followingCount: 0, isFollowing: false });
     assert.deepEqual((await api.request('/me/profile', { cookie: alice.cookie })).body, response.body);
 
     const saved = await User.findById(alice.id).lean();
@@ -213,6 +216,7 @@ describe('wishlist, backlog, and profile history API', () => {
     const profile = await api.request(`/users/${alice.id}`);
     assert.deepEqual(profile.body.user, {
       id: alice.id, displayName: 'alice', username: null, avatarUrl: '', bio: '', wishlistVisibility: 'private',
+      activityVisibility: 'public', followerCount: 0, followingCount: 0, isFollowing: false,
     });
     assert.doesNotMatch(JSON.stringify(profile.body), /example\.com|googleId/);
 
