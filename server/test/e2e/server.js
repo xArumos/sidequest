@@ -22,7 +22,7 @@ const { createApp } = require('../../src/app');
 const { createAuthRouter, requireAuth } = require('../../src/auth');
 const { createSessionMiddleware, createSessionRevoker } = require('../../src/session');
 const { createApiRouters } = require('../../src/routes');
-const { seedDatabase } = require('./seed');
+const { seedDatabase, steam } = require('./seed');
 
 const HOST = '127.0.0.1';
 const port = Number(process.env.E2E_API_PORT || 5055);
@@ -41,11 +41,57 @@ function createStubGoogleVerifier() {
   };
 }
 
-// Every external service the server talks to is replaced here. Add new stubs to
-// this object, for example a Steam Web API client once the Steam integration
-// (PBI-25) lands, and pass them to the router that consumes them below.
+// Stub for the Steam Web API client (src/steamApi.js), with the same return shapes.
+// Every linked account owns `steam.ownedGames` from seed.js and has unlocked the
+// achievements marked `unlocked` in Velvet Orbit (4242); other games have none.
+function createStubSteamApi() {
+  const known = appId => appId === '4242';
+  return {
+    async getOwnedGames() {
+      return steam.ownedGames.map(game => ({ ...game, lastPlayedAt: null, iconUrl: '' }));
+    },
+    async getPlayerAchievements(_steamId, appId) {
+      if (!known(String(appId))) return { appId: String(appId), gameName: '', unlocked: [], total: 0 };
+      return {
+        appId: '4242',
+        gameName: 'Velvet Orbit',
+        unlocked: steam.achievements.filter(item => item.unlocked)
+          .map(item => ({ apiName: item.apiName, unlockedAt: new Date('2026-11-01T00:00:00Z') })),
+        total: steam.achievements.length,
+      };
+    },
+    async getSchemaForGame(appId) {
+      return {
+        appId: String(appId),
+        gameName: known(String(appId)) ? 'Velvet Orbit' : '',
+        achievements: known(String(appId)) ? steam.achievements.map(({ apiName, displayName }) => ({
+          apiName, displayName, description: '', hidden: false, iconUrl: '', iconGrayUrl: '',
+        })) : [],
+      };
+    },
+    async getPlayerSummaries(steamIds) {
+      return [].concat(steamIds).map(steamId => ({
+        steamId, personaName: steam.personaName, avatarUrl: '', profileUrl: '', visibility: 'public',
+      }));
+    },
+  };
+}
+
+// Stub for Steam's OpenID check_authentication call (src/steam.js). The browser
+// side of the sign-in is stubbed in the spec, which signs its assertion with
+// `e2e-signature`; anything else is rejected as Steam would.
+async function stubFetchSteam(url, { body }) {
+  const valid = url === 'https://steamcommunity.com/openid/login' &&
+    body.get('openid.mode') === 'check_authentication' && body.get('openid.sig') === 'e2e-signature';
+  return { ok: true, text: async () => `ns:http://specs.openid.net/auth/2.0\nis_valid:${valid}\n` };
+}
+
+// Every external service the server talks to is replaced here, and passed to the
+// router that consumes it below.
 const boundaries = {
   verifyGoogleToken: createStubGoogleVerifier(),
+  steamApi: createStubSteamApi(),
+  fetchSteam: stubFetchSteam,
 };
 
 async function main() {
@@ -66,6 +112,9 @@ async function main() {
     }),
     routers: createApiRouters({
       requireAuth, rankingMinCount: 1, revokeUserSessions: createSessionRevoker({ store }), frontendOrigin,
+      steamConfig: { enabled: true, apiKey: 'e2e-stub-steam-key' },
+      steamApi: boundaries.steamApi,
+      fetchSteam: boundaries.fetchSteam,
     }),
     isDatabaseReady: async () => connection.readyState === 1,
   });

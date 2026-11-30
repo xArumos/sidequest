@@ -1,33 +1,8 @@
-import { test as base, expect } from '@playwright/test'
-import seed from '../../../server/test/e2e/seed.js'
+import { test, expect, seed, users, games, logIn } from './helpers.js'
 
 // Runs against the real API and an in-memory MongoDB seeded from
 // server/test/e2e/seed.js (see playwright.e2e.config.js). No routes are mocked.
 // Specs share the database, so each one uses a user and game no other spec writes.
-
-const byKey = list => Object.fromEntries(list.map(item => [item.key, item]))
-const users = byKey(seed.users)
-const games = byKey(seed.games)
-
-// Fails any test whose page throws an uncaught error.
-const test = base.extend({
-  // Named `runTest`, not `use`, so the React hooks lint rule does not misfire.
-  page: async ({ page }, runTest) => {
-    const errors = []
-    page.on('pageerror', error => errors.push(error.message))
-    await runTest(page)
-    expect(errors, 'uncaught page errors').toEqual([])
-  },
-})
-
-async function logIn(page, user) {
-  await page.goto('/login')
-  await page.getByLabel('Username or email').fill(user.username)
-  await page.getByLabel('Password').fill(user.password)
-  await page.getByRole('button', { name: 'Log in' }).click()
-  await expect(page).toHaveURL(/\/profile$/)
-  await expect(page.getByRole('heading', { level: 1, name: user.displayName })).toBeVisible()
-}
 
 test('[TC-E2E-01] a visitor browses the seeded catalog and opens a game', async ({ page }) => {
   await page.goto('/')
