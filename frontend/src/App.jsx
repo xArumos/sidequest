@@ -107,7 +107,7 @@ function ActivityFeed() {
                         {` ${feedAction(entry)} `}
                         <Link to={`/games/${entry.game.id}`}><strong>{entry.game.title}</strong></Link>
                       </p>
-                      {entry.rating && <p aria-label={`${entry.rating} out of 5 stars`}>{stars(entry.rating)}</p>}
+                      {entry.rating && <p role="img" aria-label={`${entry.rating} out of 5 stars`}>{stars(entry.rating)}</p>}
                     </div>
                     <span className="review-title">{formatDate(entry.updatedAt)}</span>
                   </div>
@@ -466,7 +466,7 @@ function GameDetailsPage({ isAuthenticated, userId, library, onError }) {
                   <div className="review-header">
                     <div>
                       {review.user ? <Link to={`/users/${review.user.id}`}><strong>{review.user.displayName}</strong></Link> : <strong>Former player</strong>}
-                      <p aria-label={review.rating ? `${review.rating} out of 5 stars` : 'No rating'}>{stars(review.rating)}</p>
+                      <p role="img" aria-label={review.rating ? `${review.rating} out of 5 stars` : 'No rating'}>{stars(review.rating)}</p>
                     </div>
                     <span className="review-title">{formatDate(review.createdAt)}</span>
                   </div>
@@ -549,7 +549,7 @@ function HistoryList({ logs, emptyText, showRemovalNotes = false }) {
         <div className="review-header">
           <div>
             <Link to={`/games/${log.game.id}`}><strong>{log.game.title}</strong></Link>
-            {log.rating && <p aria-label={`${log.rating} out of 5 stars`}>{stars(log.rating)}</p>}
+            {log.rating && <p role="img" aria-label={`${log.rating} out of 5 stars`}>{stars(log.rating)}</p>}
           </div>
           <span className="review-title">{[STATUS_LABELS[log.status], formatDate(log.updatedAt)].filter(Boolean).join(' · ')}</span>
         </div>

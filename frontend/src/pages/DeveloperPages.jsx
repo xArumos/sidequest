@@ -121,7 +121,7 @@ function DeveloperReview({ review, onRemoved }) {
     <div className="review-header">
       <div>
         <Reviewer user={review.user} />
-        <p aria-label={review.rating ? `${review.rating} out of 5 stars` : 'No rating'}>{stars(review.rating)}</p>
+        <p role="img" aria-label={review.rating ? `${review.rating} out of 5 stars` : 'No rating'}>{stars(review.rating)}</p>
       </div>
       <span className="review-title">{[review.game?.title, formatDate(review.createdAt)].filter(Boolean).join(' · ')}</span>
     </div>
