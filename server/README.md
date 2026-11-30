@@ -299,6 +299,12 @@ Each user can sync once every 5 minutes; an earlier sync answers `429 STEAM_SYNC
 
 Achievement progress is fetched on first request and cached per user and game for an hour. Display names and icons come from Steam's schema, cached in memory per app for a day. If refreshing an expired schema fails, the old one is kept and retried after five minutes. A game without achievements answers `200` with `total: 0, hasAchievements: false`. Without a schema, only unlocked achievements are listed, by API name. A locked hidden achievement is listed as "Hidden achievement" with no description. If Steam fails (outage, rate limit or bad key) after the cache has expired, the expired data is served with `stale: true`. Without a cache, the request fails with the Steam error. The app ID must be numeric (`400 INVALID_ID`) and in the synced library (`404 STEAM_GAME_NOT_OWNED`). While the last sync found the profile private, this route answers the same `403 STEAM_PROFILE_PRIVATE` as `/library`, even from a fresh cache.
 
+### Achievements by SideQuest game
+
+`GET /api/users/:id/games/:gameId/achievements` (#51, PBI-26) serves the same progress keyed by SideQuest game, for game pages and profiles. It is created by `createUserAchievementsRouter` in `src/steamLibrary.js` and mounted at `/api`. It needs no sign-in, but the owner's activity visibility applies (`403 ACTIVITY_PRIVATE`, see `src/visibility.js`). The app ID comes from the owner's `SteamLibrary` row matched to `gameId` (the most played one if several match). Both achievement routes load progress through one `createSteamAchievements()` instance, built in `src/routes.js`, so they share the progress cache, the schema cache and the stale-on-failure rules.
+
+Unlike the other Steam data routes it never answers 503, so a game page never breaks because of Steam. It answers `200 { achievements: null }` when Steam is not configured, the owner has not linked Steam, their Steam profile is private, or no synced game matches `gameId`. If Steam fails with nothing cached it answers `200 { achievements: null, unavailable: true }`. Bad ids answer `400 INVALID_ID` and an unknown user `404 USER_NOT_FOUND`. See [docs/api.md](../docs/api.md#get-apiusersidgamesgameidachievements) for the full contract.
+
 ## Developer access and admin tools
 
 A user asks to become a developer of a game with `POST /api/games/:id/developer-requests`.

@@ -48,6 +48,7 @@ Routes that are only planned are marked "Planned".
   - [GET /api/users/:id](#get-apiusersid)
   - [GET /api/users/:id/logs](#get-apiusersidlogs)
   - [GET /api/users/:id/wishlist](#get-apiusersidwishlist)
+  - [GET /api/users/:id/games/:gameId/achievements](#get-apiusersidgamesgameidachievements)
 - [Follows and feed](#follows-and-feed)
   - [POST /api/users/:id/follow](#post-apiusersidfollow)
   - [DELETE /api/users/:id/follow](#delete-apiusersidfollow)
@@ -898,6 +899,46 @@ Errors:
 | Status | Code | When |
 | --- | --- | --- |
 | `403` | `WISHLIST_PRIVATE` | The viewer may not see this wishlist. |
+| `404` | `USER_NOT_FOUND` | No user has this ID. |
+
+### GET /api/users/:id/games/:gameId/achievements
+
+Added in #PRNUM (issue #51, PBI-26).
+
+Returns a user's Steam achievement progress for one SideQuest game, for showing beside their rating on game pages and profiles.
+The game is looked up in the user's synced Steam library by its catalog match (`gameId`), so callers never need a Steam app ID.
+If several Steam apps match the game, the one with the most playtime is used.
+Progress shares its caches with `GET /api/steam/achievements/:appId`: an hour per user and game, and a day for display names and icons.
+
+- Auth: none, but the owner's `activityVisibility` applies; the owner always passes
+- Origin check: no
+
+Response `200`:
+
+```json
+{ "achievements": { "appId": "1145360", "unlocked": 1, "total": 2, "hasAchievements": true, "achievements": [{ "apiName": "AchBeatHades", "name": "Is There No Escape?", "description": "Clear an escape attempt.", "iconUrl": "https://cdn.example/beat.jpg", "hidden": false, "unlocked": true, "unlockedAt": "2026-10-02T10:00:00.000Z" }, { "apiName": "AchBoon", "name": "Boon Collector", "description": "", "iconUrl": "https://cdn.example/boon.jpg", "hidden": false, "unlocked": false, "unlockedAt": null }], "fetchedAt": "2026-11-01T12:00:00.000Z", "stale": false } }
+```
+
+`achievements` has the same shape as the `GET /api/steam/achievements/:appId` response.
+`stale` is `true` when Steam could not be reached and expired cached progress is shown instead.
+A game without Steam achievements has `total` `0` and `hasAchievements` `false`.
+
+This route never fails because of Steam, so a game page can always call it.
+It answers `{ "achievements": null }` when:
+
+- Steam features are not configured on the server (no `STEAM_API_KEY`),
+- the user has not linked Steam,
+- the user's Steam profile or game details are private (found by their last sync, or by this request),
+- or no game in the user's synced library is matched to `gameId`, including unknown game IDs.
+
+If Steam fails (outage, rate limit, or a rejected key) and nothing is cached, it answers `{ "achievements": null, "unavailable": true }`.
+
+Errors:
+
+| Status | Code | When |
+| --- | --- | --- |
+| `400` | `INVALID_ID` | `id` or `gameId` is not a valid ObjectId. |
+| `403` | `ACTIVITY_PRIVATE` | The viewer may not see this user's activity. |
 | `404` | `USER_NOT_FOUND` | No user has this ID. |
 
 ## Follows and feed
