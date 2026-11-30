@@ -3,6 +3,7 @@ import { Link, Navigate, Route, Routes, useNavigate, useParams } from 'react-rou
 import './App.css'
 import Layout from './components/Layout'
 import GameCard from './components/GameCard'
+import GameCover from './components/GameCover'
 import ReviewForm from './components/ReviewForm'
 import SteamConnection from './components/SteamConnection'
 import GoogleSignIn from './components/GoogleSignIn'
@@ -102,6 +103,12 @@ function useLibrary(isAuthenticated) {
 }
 
 function LandingPage({ wishlistProps }) {
+  const { data: catalog, error: catalogError, loading: loadingCatalog, reload: reloadCatalog } =
+    useApi(api.gameCatalogSummary, [])
+  useEffect(() => {
+    window.addEventListener('focus', reloadCatalog)
+    return () => window.removeEventListener('focus', reloadCatalog)
+  }, [reloadCatalog])
   const top = useApi(signal => api.topGames(3, signal), [])
   const popular = useApi(signal => api.games({ sort: 'popular', limit: 3 }, signal), [])
   const topGame = top.data?.games[0]
@@ -111,7 +118,6 @@ function LandingPage({ wishlistProps }) {
       meta: topGame ? ratingLabel(topGame) : `Games need ${top.data?.minCount ?? 3}+ ratings to rank` },
     { label: 'Most Rated', value: mostRated?.ratingCount ? mostRated.title : 'No ratings yet',
       meta: mostRated?.ratingCount ? ratingLabel(mostRated) : 'Be the first to rate a game' },
-    { label: 'In the Catalog', value: popular.data ? `${popular.data.total} games` : '—', meta: 'Imported from IGDB' },
   ]
   const featured = top.data?.games.length ? top.data.games : popular.data?.games ?? []
 
@@ -166,6 +172,14 @@ function LandingPage({ wishlistProps }) {
             <span>{item.meta}</span>
           </div>
         ))}
+        <div className="community-panel card-panel">
+          <p className="eyebrow">Imported from IGDB</p>
+          {catalogError ? <>
+            <strong>Count unavailable</strong>
+            <button type="button" className="secondary-button" onClick={reloadCatalog}>Retry catalog count</button>
+          </> : loadingCatalog && !catalog ? <strong role="status">Loading catalog count…</strong>
+            : <strong>{catalog.importedTotal.toLocaleString()} {catalog.importedTotal === 1 ? 'game' : 'games'}</strong>}
+        </div>
       </section>
 
       <section className="content-section">
@@ -351,9 +365,7 @@ function GameDetailsPage({ isAuthenticated, library, onError }) {
   return (
     <section className="content-section">
       <div className="game-detail-hero card-panel">
-        {details.coverUrl
-          ? <img src={details.coverUrl} alt={details.title} className="detail-cover" />
-          : <div role="img" aria-label={`Artwork unavailable for ${details.title}`} className="detail-cover cover-fallback">Artwork unavailable</div>}
+        <GameCover src={details.coverUrl} title={details.title} className="detail-cover" loading="eager" />
         <div className="detail-copy">
           <p className="eyebrow">{details.genres.join(' · ')}</p>
           <h1>{details.title}</h1>
@@ -459,7 +471,7 @@ function RankingsPage({ wishlistProps }) {
           {games.map((game, index) => (
             <div className="ranking-row card-panel" key={game.id}>
               <div className="rank-number">#{index + 1}</div>
-              {game.coverUrl ? <img src={game.coverUrl} alt={game.title} className="ranking-cover" /> : <div className="ranking-cover cover-fallback" />}
+              <GameCover src={game.coverUrl} title={game.title} className="ranking-cover" />
               <div className="ranking-copy">
                 <h3>{game.title}</h3>
                 <p>{game.genres.slice(0, 2).join(' · ')}</p>
@@ -621,7 +633,7 @@ function LibraryPage({ status, title, subtitle, emptyText, library, onError }) {
           <div className="game-grid">
             {list.data.logs.map(({ game }) => (
               <article key={game.id} className="game-card backlog-card">
-                {game.coverUrl ? <img src={game.coverUrl} alt={game.title} className="game-cover" /> : <div className="game-cover cover-fallback">Artwork unavailable</div>}
+                <GameCover src={game.coverUrl} title={game.title} />
                 <div className="game-card-body">
                   <h3>{game.title}</h3>
                   <p>{game.genres.slice(0, 2).join(' · ')}</p>
