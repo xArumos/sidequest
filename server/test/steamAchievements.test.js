@@ -19,6 +19,7 @@ const errors = [];
 const reply = value => (typeof value === 'function' ? value() : value);
 const fakeSteamApi = {
   async getOwnedGames() { return []; },
+  async getPlayerSummaries() { return [{ visibility: 'public' }]; },
   async getPlayerAchievements(steamId, appId) {
     calls.push(['progress', steamId, appId]);
     return reply(progress[steamId]);
@@ -70,7 +71,7 @@ beforeEach(async () => {
       { apiName: 'AchBoon', displayName: 'Boon Collector', description: '', hidden: false, iconUrl: icon('boon'), iconGrayUrl: '' },
     ],
   };
-  const clearSync = { steamSyncStartedAt: '', steamSyncedAt: '' };
+  const clearSync = { steamSyncStartedAt: '', steamSyncedAt: '', steamPrivacyIssue: '' };
   await User.updateOne({ _id: alice.id }, { $set: { steamId: ALICE_STEAM }, $unset: clearSync });
   await User.updateOne({ _id: bob.id }, { $set: { steamId: BOB_STEAM }, $unset: clearSync });
   await SteamLibrary.create([
@@ -204,6 +205,26 @@ test('a private profile answers 403 even with a cache', async () => {
   const result = await achievements();
   assert.equal(result.status, 403);
   assert.equal(result.body.error.code, 'STEAM_PROFILE_PRIVATE');
+});
+
+test('a private sync hides fresh achievements until the next successful sync', async t => {
+  const cached = await achievements();
+  assert.equal(cached.status, 200);
+  const owned = t.mock.method(fakeSteamApi, 'getOwnedGames', () => {
+    throw new SteamApiError('STEAM_PROFILE_PRIVATE', 'Game details are private.');
+  });
+  const sync = () => api.request('/steam/sync', { method: 'POST', cookie: alice.cookie });
+  const privateSync = await sync();
+  assert.equal(privateSync.status, 403);
+  assert.equal(privateSync.body.error.privacy, 'gameDetails');
+  const blocked = await achievements();
+  assert.equal(blocked.status, 403);
+  assert.deepEqual(blocked.body.error, privateSync.body.error);
+
+  owned.mock.mockImplementation(() => [{ appId, name: 'Hades' }]);
+  assert.equal((await sync()).status, 200);
+  assert.deepEqual((await achievements()).body, cached.body);
+  assert.equal(progressCalls(), 1);
 });
 
 test('validates the app ID and requires the game in the synced library', async () => {
