@@ -215,15 +215,13 @@ test('public community guidelines are reachable from registration and the footer
 
 test('catalog covers retain portrait proportions and the import total is independent of game search', async ({ page }) => {
   await signedOut(page)
-  const games = ['Hades', 'Hollow Knight'].map((title, index) => ({
-    id: String(index + 1), title, genres: [], platforms: [], coverUrl: `/preview-cover-${index}.svg`,
-  }))
-  await page.route('**/preview-cover-*.svg', route => {
-    const height = route.request().url().endsWith('-0.svg') ? 352 : 220
-    return route.fulfill({
-      contentType: 'image/svg+xml',
-      body: `<svg xmlns="http://www.w3.org/2000/svg" width="264" height="${height}"><rect width="264" height="${height}" fill="#625b91"/></svg>`,
-    })
+  const games = ['Hades', 'Hollow Knight'].map((title, index) => {
+    const height = index === 0 ? 352 : 220
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="264" height="${height}"><rect width="264" height="${height}" fill="#625b91"/></svg>`
+    return {
+      id: String(index + 1), title, genres: [], platforms: [],
+      coverUrl: `data:image/svg+xml,${encodeURIComponent(svg)}`,
+    }
   })
   await page.route(/\/api\/games(?:\?|$)/, route => {
     const search = new URL(route.request().url()).searchParams.get('q')
@@ -236,14 +234,14 @@ test('catalog covers retain portrait proportions and the import total is indepen
   await expect(page.getByText('500 games', { exact: true })).toBeVisible()
   await page.getByRole('link', { name: 'Discover games' }).click()
   for (const game of games) {
-    const cover = page.getByRole('img', { name: game.title })
-    await cover.scrollIntoViewIfNeeded()
+    const card = page.getByRole('article').filter({ has: page.getByRole('heading', { name: game.title, exact: true }) })
+    await card.scrollIntoViewIfNeeded()
+    const cover = card.getByRole('img', { name: game.title, exact: true })
     await expect(cover).toHaveAttribute('src', game.coverUrl)
     await expect(cover).toHaveCSS('object-fit', 'cover')
     await expect.poll(() => cover.evaluate(image => image.naturalWidth)).toBe(264)
     const { width, height } = await cover.boundingBox()
     expect(width / height).toBeCloseTo(0.75, 2)
-    const card = page.getByRole('article').filter({ has: cover })
     const cardBox = await card.boundingBox()
     expect(cardBox.width - width).toBeLessThanOrEqual(2)
     const headingBox = await card.getByRole('heading').boundingBox()
