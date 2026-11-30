@@ -75,6 +75,19 @@ describe('deleteAccount', () => {
     expect(String(mapping.decidedBy)).toBe(String(alice._id));
   });
 
+  it('purges only the deleted user’s Steam library and achievement progress', async () => {
+    const caches = ['steamlibraries', 'steamachievements'].map(name => mongoose.connection.collection(name));
+    for (const cache of caches) {
+      await cache.insertMany([alice, bob].map(user => ({ user: user._id, appId: '620' })));
+    }
+
+    await deleteAccount(alice._id);
+    for (const cache of caches) {
+      expect(await cache.countDocuments({ user: alice._id })).toBe(0);
+      expect(await cache.countDocuments({ user: bob._id, appId: '620' })).toBe(1);
+    }
+  });
+
   it('accepts a string id and reports a missing account', async () => {
     expect(await deleteAccount(String(alice._id))).toBe(true);
     expect(await deleteAccount(String(alice._id))).toBe(false);
