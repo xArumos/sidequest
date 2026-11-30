@@ -289,6 +289,9 @@ function createSteamLibraryRouter({
     const { appId } = req.params;
     if (!APP_ID.test(appId)) throw new HttpError(400, 'INVALID_ID', 'That Steam app ID is not valid.');
     const user = await linkedUser(req.session.userId);
+    // Like /library: once a sync has found the profile private, cached progress
+    // stays hidden until a sync succeeds again.
+    if (user.steamPrivacyIssue) return sendPrivateProfile(res, user.steamPrivacyIssue);
     // Only games in the synced library, so this can't be used to call Steam for arbitrary apps.
     if (!await SteamLibrary.exists({ user: user._id, appId })) {
       throw new HttpError(404, 'STEAM_GAME_NOT_OWNED', 'This game is not in your synced Steam library.');

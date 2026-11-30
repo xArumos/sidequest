@@ -17,8 +17,11 @@ let schema; // result, or a function returning/throwing
 const errors = [];
 
 const reply = value => (typeof value === 'function' ? value() : value);
+let ownedGames; // GetOwnedGames reply for sync, or a function returning/throwing
+let summaries; // GetPlayerSummaries reply, or a function returning/throwing
 const fakeSteamApi = {
-  async getOwnedGames() { return []; },
+  async getOwnedGames() { return reply(ownedGames); },
+  async getPlayerSummaries() { return reply(summaries); },
   async getPlayerAchievements(steamId, appId) {
     calls.push(['progress', steamId, appId]);
     return reply(progress[steamId]);
@@ -54,6 +57,8 @@ beforeEach(async () => {
   clock = Date.parse('2026-11-01T12:00:00Z');
   calls = [];
   errors.length = 0;
+  ownedGames = [];
+  summaries = [];
   fresh();
   progress = {
     [ALICE_STEAM]: {
@@ -70,7 +75,7 @@ beforeEach(async () => {
       { apiName: 'AchBoon', displayName: 'Boon Collector', description: '', hidden: false, iconUrl: icon('boon'), iconGrayUrl: '' },
     ],
   };
-  const clearSync = { steamSyncStartedAt: '', steamSyncedAt: '' };
+  const clearSync = { steamSyncStartedAt: '', steamSyncedAt: '', steamPrivacyIssue: '' };
   await User.updateOne({ _id: alice.id }, { $set: { steamId: ALICE_STEAM }, $unset: clearSync });
   await User.updateOne({ _id: bob.id }, { $set: { steamId: BOB_STEAM }, $unset: clearSync });
   await SteamLibrary.create([
@@ -236,4 +241,26 @@ test('disconnecting while fetching leaves no cached achievements behind', async 
   const result = await achievements();
   assert.equal(result.status, 409);
   assert.equal(await SteamAchievements.countDocuments({ user: alice.id }), 0);
+});
+
+test('a profile found private by sync hides cached achievements until a sync succeeds', async () => {
+  assert.equal((await achievements()).status, 200);
+
+  ownedGames = () => { throw new SteamApiError('STEAM_PROFILE_PRIVATE', 'This Steam profile\'s game details are not public.'); };
+  summaries = [{ steamId: ALICE_STEAM, personaName: 'alice', avatarUrl: '', profileUrl: '', visibility: 'private' }];
+  const sync = await api.request('/steam/sync', { method: 'POST', cookie: alice.cookie });
+  assert.equal(sync.status, 403);
+
+  const hidden = await achievements();
+  assert.equal(hidden.status, 403, 'the fresh cache is not served');
+  assert.deepEqual(hidden.body.error, sync.body.error);
+  assert.equal(hidden.body.error.privacy, 'profile');
+  assert.equal(progressCalls(), 1, 'Steam is not called either');
+  assert.equal((await achievements(bob.cookie)).status, 200, 'other users are unaffected');
+
+  ownedGames = [{ appId, name: 'Hades', playtimeMinutes: 10, lastPlayedAt: null, iconUrl: '' }];
+  assert.equal((await api.request('/steam/sync', { method: 'POST', cookie: alice.cookie })).status, 200);
+  const shown = await achievements();
+  assert.equal(shown.status, 200);
+  assert.equal(shown.body.unlocked, 1);
 });
