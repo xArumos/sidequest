@@ -25,7 +25,7 @@ function createApiRouters({
   return {
     '/games': createGamesRouter({ rankingMinCount }),
     '/steam': [
-      createSteamRouter({ requireAuth, frontendOrigin }),
+      createSteamRouter({ requireAuth, frontendOrigin, steamConfig, steamApi }),
       createSteamLibraryRouter({ requireAuth, steamConfig, steamApi, achievements }),
     ],
     '/feed': createFeedRouter({ requireAuth }),
