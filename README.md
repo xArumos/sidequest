@@ -2,7 +2,7 @@
 
 *A way to discover and share games with friends.*
 
-SideQuest is a social video game tracking and review site, like Letterboxd but for games. Users can rate and review games, track what they've played, want to play, or own but haven't played, and connect their Steam account. Showing Steam achievements alongside ratings is planned for Sprint 2.
+SideQuest is a social video game tracking and review site, like Letterboxd but for games. Users can rate and review games (whole stars, 1–5), track what they've played, want to play, or own but haven't played, follow other players, and control who sees their activity and wishlist. Connecting Steam syncs your library and shows your achievement progress next to your ratings. Game developers can read and moderate reviews of their own games.
 
 This is a university software engineering course project (Section 10705, Group 1), run in Scrum across two sprints.
 
@@ -13,7 +13,21 @@ This is a university software engineering course project (Section 10705, Group 1
 | Database | MongoDB 8 (via Docker Compose), Mongoose |
 | Backend | Node.js + Express 5, Password and Google sign-in with MongoDB-backed sessions |
 | Frontend | React 19 + Vite |
-| External services | IGDB for game data and Steam OpenID for account linking |
+| External services | IGDB (via Twitch) for the game catalog; Steam OpenID for linking and the Steam Web API for libraries and achievements (optional) |
+
+## Architecture
+
+```
+browser ──► frontend (React, Vite) ──/api──► server (Express 5) ──► database package (Mongoose) ──► MongoDB
+                                                  │
+                                                  ├─► IGDB (game import script only)
+                                                  └─► Steam OpenID + Web API (optional)
+```
+
+- **frontend/** is a single-page app. In development Vite serves it on :5173 and proxies `/api` to the server; for the hosted demo the server serves the production build itself, so everything is one origin.
+- **server/** owns validation, sessions (stored in MongoDB), privacy checks, and every external call. Feature routers live in `server/src/` (`games.js`, `logs.js`, `users.js`, `feed.js`, `developers.js`, `admin.js`, `steam*.js`) and are mounted by `routes.js`.
+- **database/** holds the connection helper, the Mongoose models, and query helpers shared by the server and its scripts.
+- Steam code is isolated in `server/src/steam*.js` and is optional: without `STEAM_API_KEY` the Steam routes return `503` and everything else works.
 
 ## Prerequisites
 
@@ -60,6 +74,18 @@ See [server/README.md](server/README.md) for secret generation, the required mig
 
 Stop MongoDB with `docker compose stop mongodb` when you're done.
 
+### Import games
+
+The catalog comes from IGDB. Create a Twitch application at dev.twitch.tv/console, put `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET` in `.env`, then run `npm run import:games --prefix server`. See [server/README.md](server/README.md) for the options; the full import (about 7,000 games with more than 20 ratings) takes seconds.
+
+### Demo data
+
+`npm run seed:demo --prefix server` fills a database whose name contains `demo` (for example `MONGODB_DB_NAME=sidequest_demo`) with games, seven demo players with different privacy settings, reviews, follows, and an approved developer. It refuses to touch any other database. The demo accounts and their shared password are listed in [server/README.md](server/README.md). The presenter's walkthrough is [docs/demo.md](docs/demo.md).
+
+### Hosted demo
+
+`bash scripts/demo_up.sh` builds the frontend, serves it and the API from one process on `127.0.0.1:5050` using the `sidequest_demo` database, and opens a Cloudflare Tunnel to https://sidequest.arumos.dev. `bash scripts/demo_down.sh` stops it. One-time setup is in [docs/deploy.md](docs/deploy.md).
+
 ## Connect Steam
 
 Sign into SideQuest and open **Profile → Connect Steam**. Steam asks you to sign in and then returns you to SideQuest. Use **Disconnect Steam** on the same page to remove the link. Disconnecting also deletes your cached Steam library and achievements.
@@ -77,6 +103,10 @@ Account linking uses Steam OpenID and requires no Steam API key. Keep `FRONTEND_
 | | `npm run e2e:server` | Test-only API on an in-memory MongoDB with seeded data (port 5055) |
 | | `npm run approve:developer` | List, approve, or reject developer access requests |
 | | `npm run set:admin` | Grant or revoke the admin flag on an account |
+| | `npm run migrate:auth` | Prepare authentication indexes on an existing database |
+| | `npm run import:games` | Import the game catalog from IGDB |
+| | `npm run seed:demo` | Fill a `*demo*` database with demo players and reviews |
+| | `npm run steam-coverage` | Report how many catalog games have Steam app IDs |
 | `database/` | `npm run check` | Connect to MongoDB and print the database name |
 | | `npm test` | Tests against an in-memory MongoDB |
 | `frontend/` | `npm run dev` | Vite dev server with HMR on port 5173 |
@@ -85,6 +115,7 @@ Account linking uses Steam OpenID and requires no Steam API key. Keep `FRONTEND_
 | | `npm run lint` | Lint with oxlint |
 | | `npm test` / `npm run test:watch` | Component tests, once or in watch mode |
 | | `npm run test:e2e` | Playwright tests against the real API and an in-memory MongoDB |
+| repository root | `bash scripts/demo_up.sh` / `demo_down.sh` | Start or stop the hosted demo and its tunnel |
 
 Run any of these from the root with `--prefix <package>`, e.g. `npm test --prefix server`.
 
@@ -139,10 +170,11 @@ No local MongoDB or `.env` is needed.
 ## Repository layout
 
 ```
-server/              Express API: health checks, password and Google sign-in, sessions
-database/            Mongoose connection helper, models, `npm run check` script
-frontend/            Vite + React client
-config/app.yaml      Historical planning reference; no code loads it
+server/              Express API, operator scripts (server/scripts/), tests
+database/            Mongoose connection helper, models, shared queries, `npm run check`
+frontend/            Vite + React client, component tests, Playwright specs (frontend/e2e/)
+docs/                API reference, test cases, decisions, demo script, deployment, audits
+scripts/             Hosted-demo and Cloudflare Tunnel scripts
 compose.yaml         Local MongoDB container
 .env.example         Environment variable names and local defaults
 ```
@@ -160,6 +192,19 @@ Server and database scripts load the root `.env` if it exists. Variables already
 | `FRONTEND_ORIGIN` | `http://localhost:5173` | Browser origin allowed by CORS, with no trailing slash |
 | `GOOGLE_CLIENT_ID` | *(empty)* | Optional Google OAuth web client ID; enables Google sign-in |
 | `SESSION_SECRET` | *(empty)* | Random session signing secret, at least 32 bytes; enables password authentication |
+| `NODE_ENV` | *(empty)* | `production` makes session cookies `Secure` (HTTPS only) |
+| `RANKING_MIN_COUNT` | `3` | Ratings a game needs before it appears in the rankings |
+| `WRITE_RATE_LIMIT_MAX`, `WRITE_RATE_LIMIT_WINDOW_MINUTES` | `300`, `15` | Shared limit on non-GET `/api` requests per account or IP |
+| `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET` | *(empty)* | IGDB credentials, used only by `npm run import:games` |
+| `STEAM_API_KEY` | *(empty)* | Steam Web API key; enables library sync and achievements |
+| `SERVE_FRONTEND_DIR` | *(empty)* | Serve a built frontend from this folder on the API's origin (hosted demo) |
+| `TRUST_PROXY` | *(empty)* | `loopback` trusts `X-Forwarded-*` from a proxy on the same machine, such as cloudflared |
+| `MONGODB_TEST_URI` | local MongoDB | MongoDB used by `npm run test:integration` |
+| `VITE_API_BASE_URL` | *(empty)* | Frontend: API origin when it isn't proxied under the same origin |
+| `VITE_GOOGLE_CLIENT_ID` | `GOOGLE_CLIENT_ID` | Frontend: Google client ID, if it differs from the server's |
+| `API_PROXY_TARGET` | `http://localhost:5000` | Frontend: where the Vite dev server proxies `/api` |
+
+Never commit `.env` or put secret values in docs, issues, or chat.
 
 ## Contributing
 

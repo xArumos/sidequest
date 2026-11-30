@@ -1,3 +1,5 @@
+const path = require('node:path');
+
 function readConfig(env = process.env) {
   const portText = env.PORT ?? '5000';
   const port = Number(portText);
@@ -39,7 +41,25 @@ function readConfig(env = process.env) {
     limit: positiveInteger(env, 'WRITE_RATE_LIMIT_MAX', '300'),
     windowMs: positiveInteger(env, 'WRITE_RATE_LIMIT_WINDOW_MINUTES', '15') * 60 * 1000,
   };
-  return { port, host, frontendOrigin, auth, rankingMinCount, writeRateLimit, steam: readSteamConfig(env) };
+  return {
+    port, host, frontendOrigin, auth, rankingMinCount, writeRateLimit, steam: readSteamConfig(env), ...readHostingConfig(env),
+  };
+}
+
+// Optional same-origin hosting for the demo tunnel (#94): SERVE_FRONTEND_DIR serves a
+// built frontend (relative paths resolve from the server folder), and TRUST_PROXY=loopback
+// trusts X-Forwarded-* from cloudflared on this machine, so secure cookies and per-IP
+// rate limits see the real HTTPS client. Both keys are left out when unset.
+function readHostingConfig(env) {
+  const hosting = {};
+  const dir = (env.SERVE_FRONTEND_DIR || '').trim();
+  if (dir) hosting.frontendDir = path.resolve(__dirname, '..', dir);
+  const trust = (env.TRUST_PROXY || '').trim();
+  if (trust) {
+    if (trust !== 'loopback') throw new Error('TRUST_PROXY must be "loopback" or unset.');
+    hosting.trustProxy = trust;
+  }
+  return hosting;
 }
 
 function positiveInteger(env, name, fallback) {

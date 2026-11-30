@@ -51,6 +51,8 @@ async function main() {
     authRouter,
     sessionMiddleware,
     writeRateLimit: config.writeRateLimit,
+    frontendDir: config.frontendDir,
+    trustProxy: config.trustProxy,
     routers: createApiRouters({
       requireAuth: requireUser,
       rankingMinCount: config.rankingMinCount,

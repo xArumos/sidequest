@@ -1,0 +1,18 @@
+# Named Cloudflare Tunnel for the SideQuest demo (used by: bash scripts/tunnel.sh named).
+# Copy to scripts/cloudflared/config.yml (git-ignored) and replace the <...> placeholders.
+# Steps: docs/deploy.md. Never commit the real file or the credentials .json.
+
+# The tunnel's ID (or name), printed by `cloudflared tunnel create sidequest-demo`.
+tunnel: <TUNNEL-ID>
+
+# Written by `cloudflared tunnel create`. It stays OUTSIDE the repo, in your home folder.
+# Use the full path (e.g. /home/<you>/.cloudflared/<TUNNEL-ID>.json).
+credentials-file: /home/<you>/.cloudflared/<TUNNEL-ID>.json
+
+ingress:
+  # The demo API, which also serves the built frontend (scripts/demo_up.sh, DEMO_PORT 5050).
+  # Hostname set by `cloudflared tunnel route dns sidequest-demo sidequest.arumos.dev`.
+  - hostname: sidequest.arumos.dev
+    service: http://127.0.0.1:5050
+  # Required catch-all, always last: anything else gets a 404.
+  - service: http_status:404

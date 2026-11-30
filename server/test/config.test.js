@@ -69,3 +69,12 @@ test('Steam is enabled with STEAM_API_KEY and the key never appears when the con
   assert.ok(!JSON.stringify(config).includes(key));
   assert.ok(!require('node:util').inspect(config, { depth: null }).includes(key));
 });
+
+test('optional same-origin hosting settings for the demo tunnel', () => {
+  const path = require('node:path');
+  const config = readConfig({ SERVE_FRONTEND_DIR: '../frontend/dist', TRUST_PROXY: 'loopback' });
+  assert.equal(config.frontendDir, path.resolve(__dirname, '..', '..', 'frontend', 'dist'));
+  assert.equal(config.trustProxy, 'loopback');
+  assert.equal('frontendDir' in readConfig({}), false);
+  assert.throws(() => readConfig({ TRUST_PROXY: 'true' }), /TRUST_PROXY/);
+});

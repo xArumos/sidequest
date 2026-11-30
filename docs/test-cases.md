@@ -479,8 +479,8 @@ How the set above maps to the course's testing guidelines:
 
 These affect expected results and should be settled by the team:
 
-1. **Rating scale.** The template and `RatingForm` use whole numbers 1–5, but the proposed data model uses 0.5–5 in half steps. If half stars are chosen, TC-RATE-02 changes: 0.5 and 4.5 become valid and 5.4 still fails.
+1. **Rating scale.** Decided: whole numbers 1–5 ([decisions.md](decisions.md), D1). TC-RATE-02 stands as written.
 2. **Wording of TC-RATE-01.** "Users are not able to delete reviews on any/all games" reads as if users can't delete their own reviews, which conflicts with PBI-08 and TC-RATE-03. It most likely means users can't delete other people's reviews.
-3. **Friends or follows.** TC-FRIEND-01 tests two-way friend requests, but PBI-30 says follow/unfollow. Pick one model before building.
+3. **Friends or follows.** Decided: one-way follows ([decisions.md](decisions.md), D2). TC-FRIEND-01 is automated as follow/unfollow.
 4. **Validation limits.** Minimum password length, maximum review length, and the Top Rated threshold need agreed values.
 5. **Developer verification.** TC-DEV-01 accepts the developer's own claim to have made a game. Decide whether that's enough for a class project or needs manual approval.

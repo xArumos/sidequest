@@ -3,15 +3,21 @@ const cors = require('cors');
 const { requireSameOrigin } = require('./session');
 const { HttpError } = require('./http');
 const { securityHeaders, writeLimiter } = require('./security');
+const { createFrontendHost } = require('./frontendHost');
 
 // `sessionMiddleware` is mounted on all of /api so feature routers can use
 // req.session. `routers` maps a path under /api to a router, e.g. { '/games': gamesRouter }.
 // `writeRateLimit` tunes the shared non-GET limiter ({ windowMs, limit }) or disables it (false).
+// `frontendDir` also serves a built frontend on the same origin (the demo tunnel, #94), and
+// `trustProxy` ('loopback') trusts X-Forwarded-* from a local reverse proxy such as cloudflared.
 function createApp({
   frontendOrigin, isDatabaseReady, authRouter, sessionMiddleware, routers = {}, logger = console, writeRateLimit,
+  frontendDir, trustProxy,
 }) {
   const app = express();
   app.disable('x-powered-by');
+  if (trustProxy) app.set('trust proxy', trustProxy);
+  if (frontendDir) app.use(createFrontendHost(frontendDir));
   app.use(securityHeaders());
   app.use(cors({ origin: frontendOrigin, credentials: true }));
   app.use(express.json({ limit: '100kb' }));
