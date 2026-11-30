@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import './App.css'
 import Layout from './components/Layout'
+import CommunityGuidelines from './pages/CommunityGuidelines'
 import GameCard from './components/GameCard'
+import GameCover from './components/GameCover'
 import ReviewForm from './components/ReviewForm'
 import SteamConnection from './components/SteamConnection'
 import { UserGameSteamProgress } from './components/SteamProgress'
@@ -11,6 +13,7 @@ import SteamPage from './pages/SteamPage'
 import { useUserAchievements } from './services/useUserAchievements'
 import { useSteamLinked } from './services/useSteamLinked'
 import GoogleSignIn from './components/GoogleSignIn'
+import AccountTypeFields from './components/AccountTypeFields'
 import AccountTypePrompt from './components/AccountTypePrompt'
 import { auth } from './services/auth'
 import { api } from './services/api'
@@ -20,7 +23,7 @@ import Pager from './components/Pager'
 import DeleteAccountSection from './components/DeleteAccount'
 import FollowSummary from './components/FollowSummary'
 import FollowListPage from './pages/FollowListPage'
-import { AdminPage, DeveloperAccess, DeveloperPage } from './pages/DeveloperPages'
+import { ActionStatus, AdminPage, DeveloperAccess, DeveloperDashboard, DeveloperModeration, DeveloperPage } from './pages/DeveloperPages'
 import { formatDate, ratingLabel, stars } from './utils/games'
 
 const SORTS = [
@@ -136,6 +139,12 @@ function ActivityFeed() {
 }
 
 function LandingPage({ isAuthenticated, wishlistProps }) {
+  const { data: catalog, error: catalogError, loading: loadingCatalog, reload: reloadCatalog } =
+    useApi(api.gameCatalogSummary, [])
+  useEffect(() => {
+    window.addEventListener('focus', reloadCatalog)
+    return () => window.removeEventListener('focus', reloadCatalog)
+  }, [reloadCatalog])
   const top = useApi(signal => api.topGames(3, signal), [])
   const popular = useApi(signal => api.games({ sort: 'popular', limit: 3 }, signal), [])
   const topGame = top.data?.games[0]
@@ -145,7 +154,6 @@ function LandingPage({ isAuthenticated, wishlistProps }) {
       meta: topGame ? ratingLabel(topGame) : `Games need ${top.data?.minCount ?? 3}+ ratings to rank` },
     { label: 'Most Rated', value: mostRated?.ratingCount ? mostRated.title : 'No ratings yet',
       meta: mostRated?.ratingCount ? ratingLabel(mostRated) : 'Be the first to rate a game' },
-    { label: 'In the Catalog', value: popular.data ? `${popular.data.total} games` : '—', meta: 'Imported from IGDB' },
   ]
   const featured = top.data?.games.length ? top.data.games : popular.data?.games ?? []
 
@@ -196,6 +204,14 @@ function LandingPage({ isAuthenticated, wishlistProps }) {
             <span>{item.meta}</span>
           </div>
         ))}
+        <div className="community-panel card-panel">
+          <p className="eyebrow">Imported from IGDB</p>
+          {catalogError ? <>
+            <strong>Count unavailable</strong>
+            <button type="button" className="secondary-button" onClick={reloadCatalog}>Retry catalog count</button>
+          </> : loadingCatalog && !catalog ? <strong role="status">Loading catalog count…</strong>
+            : <strong>{catalog.importedTotal.toLocaleString()} {catalog.importedTotal === 1 ? 'game' : 'games'}</strong>}
+        </div>
       </section>
 
       {isAuthenticated && <ActivityFeed />}
@@ -218,6 +234,7 @@ function LandingPage({ isAuthenticated, wishlistProps }) {
 
 function LoginPage({ isAuthenticated, onLogin, onPasswordLogin, onRegister, busy, registering = false }) {
   const [error, setError] = useState('')
+  const [developer, setDeveloper] = useState(false)
   const googleConfigured = Boolean(import.meta.env.VITE_GOOGLE_CLIENT_ID || import.meta.env.SIDEQUEST_GOOGLE_CLIENT_ID)
   if (isAuthenticated) return <Navigate to="/profile" replace />
   async function signIn(credential) {
@@ -245,7 +262,16 @@ function LoginPage({ isAuthenticated, onLogin, onPasswordLogin, onRegister, busy
       setError('Enter your username or email and password.'); return
     }
     try {
-      if (registering) await onRegister({ username: data.username.trim(), email: data.email.trim(), password: data.password })
+      if (registering) {
+        if (developer && !data.developerCertification) {
+          setError('Confirm the developer certification to continue.')
+          return
+        }
+        await onRegister({
+          username: data.username.trim(), email: data.email.trim(), password: data.password,
+          ...(developer && { role: 'developer', developerCertification: true }),
+        })
+      }
       else await onPasswordLogin({ identifier: data.identifier.trim(), password: data.password })
     } catch (error) { setError(error.message) }
   }
@@ -266,9 +292,11 @@ function LoginPage({ isAuthenticated, onLogin, onPasswordLogin, onRegister, busy
           <label>Confirm password<input name="confirmPassword" type="password" autoComplete="new-password" required /></label>
           <p id="password-help" className="subtle-text">Password must contain at least 15 characters.</p>
         </>}
+        {registering && <AccountTypeFields developer={developer} onChange={value => { setDeveloper(value); setError('') }} />}
         <button className="primary-button" type="submit">{busy ? 'Please wait…' : registering ? 'Create account' : 'Log in'}</button>
       </fieldset>
     </form>
+    {registering && <p className="subtle-text">Read the <Link className="text-link" to="/community-guidelines">Community Guidelines</Link>.</p>}
     {googleConfigured && <p className="subtle-text">Your first successful Google sign-in creates a separate SideQuest account.</p>}
     {error && <p role="alert">{error}</p>}
     <p className="auth-switch">{registering ? <>Already have an account? <Link to="/login">Log in here</Link></> : <>Need an account? <Link to="/register">Sign up now</Link></>}</p>
@@ -347,9 +375,14 @@ function GameDiscoveryPage({ wishlistProps }) {
   )
 }
 
-function GameDetailsPage({ isAuthenticated, userId, library, onError }) {
+function GameDetailsPage(props) {
   const { gameId } = useParams()
+  return <GameDetails key={gameId} gameId={gameId} {...props} />
+}
+
+function GameDetails({ gameId, isAuthenticated, userId, developerGames, library, onError }) {
   const [reviewPage, setReviewPage] = useState(1)
+  const [moderationResult, setModerationResult] = useState(null)
   const game = useApi(signal => api.game(gameId, signal), [gameId])
   const reviews = useApi(signal => api.reviews(gameId, { page: reviewPage, limit: 10 }, signal), [gameId, reviewPage])
   const mine = useApi(signal => (isAuthenticated ? api.myLog(gameId, signal) : Promise.resolve({ log: null })),
@@ -362,6 +395,8 @@ function GameDetailsPage({ isAuthenticated, userId, library, onError }) {
   if (!game.data) return <section className="content-section"><LoadState loading={game.loading} error={game.error} onRetry={game.reload} /></section>
 
   const details = game.data.game
+  const canModerate = !developerGames?.loading && developerGames?.data?.games.some(item => item.id === gameId) === true
+  const refreshReviews = () => { game.reload(); reviews.reload(); mine.reload() }
   const status = library.statuses[gameId]
   const myLog = mine.data?.log
   const busy = Boolean(library.pending[gameId])
@@ -383,25 +418,23 @@ function GameDetailsPage({ isAuthenticated, userId, library, onError }) {
   return (
     <section className="content-section">
       <div className="game-detail-hero card-panel">
-        {details.coverUrl
-          ? <img src={details.coverUrl} alt={details.title} className="detail-cover" />
-          : <div role="img" aria-label={`Artwork unavailable for ${details.title}`} className="detail-cover cover-fallback">Artwork unavailable</div>}
+        <GameCover src={details.coverUrl} title={details.title} className="detail-cover" loading="eager" />
         <div className="detail-copy">
           <p className="eyebrow">{details.genres.join(' · ')}</p>
           <h1>{details.title}</h1>
           <p className="detail-meta">
-            {[details.releaseDate && formatDate(details.releaseDate), `${details.reviewCount} written ${details.reviewCount === 1 ? 'review' : 'reviews'}`].filter(Boolean).join(' · ')}
+            {[details.releaseDate && formatDate(details.releaseDate, 'UTC'), `${details.reviewCount} written ${details.reviewCount === 1 ? 'review' : 'reviews'}`].filter(Boolean).join(' · ')}
           </p>
           <p className="lead small">{details.summary}</p>
           {isAuthenticated ? (
-            <div className="inline-actions">
+            <div className="inline-actions game-actions">
               <button type="button" className="primary-button" disabled={busy} aria-pressed={status === 'wishlist'} onClick={() => setStatus('wishlist')}>
                 {status === 'wishlist' ? 'Remove from wishlist' : 'Add to wishlist'}
               </button>
               <button type="button" className="secondary-button" disabled={busy} aria-pressed={status === 'backlog'} onClick={() => setStatus('backlog')}>
                 {status === 'backlog' ? 'Remove from backlog' : 'Add to backlog'}
               </button>
-              <label className="subtle-text">Status{' '}
+              <label className="subtle-text game-status">Status
                 <select aria-label="Play status" value={status ?? ''} disabled={busy}
                   onChange={event => library.setStatus(gameId, event.target.value || null).catch(error => onError(error.message))}>
                   <option value="">None</option>
@@ -410,7 +443,7 @@ function GameDetailsPage({ isAuthenticated, userId, library, onError }) {
               </label>
             </div>
           ) : <p className="subtle-text"><Link to="/login">Log in</Link> to rate this game or add it to your lists.</p>}
-          {isAuthenticated && <DeveloperAccess gameId={gameId} />}
+          {developerGames && <DeveloperAccess gameId={gameId} title={details.title} onClaim={developerGames.reload} />}
         </div>
       </div>
 
@@ -446,6 +479,7 @@ function GameDetailsPage({ isAuthenticated, userId, library, onError }) {
 
       <div className="card-panel">
         <h2>Recent reviews</h2>
+        <ActionStatus message={moderationResult} />
         <LoadState loading={reviews.loading && !reviews.data} error={reviews.error} onRetry={reviews.reload}>
           <div className="review-list">
             {reviews.data?.reviews.length ? (
@@ -459,6 +493,10 @@ function GameDetailsPage({ isAuthenticated, userId, library, onError }) {
                     <span className="review-title">{formatDate(review.createdAt)}</span>
                   </div>
                   {review.text && <p>{review.text}</p>}
+                  {canModerate && <DeveloperModeration review={review} onRemoved={() => {
+                    setModerationResult({ text: 'Review removed.' })
+                    refreshReviews()
+                  }} />}
                 </article>
               ))
             ) : (
@@ -495,7 +533,7 @@ function RankingsPage({ wishlistProps }) {
           {games.map((game, index) => (
             <div className="ranking-row card-panel" key={game.id}>
               <div className="rank-number">#{index + 1}</div>
-              {game.coverUrl ? <img src={game.coverUrl} alt={game.title} className="ranking-cover" /> : <div className="ranking-cover cover-fallback" />}
+              <GameCover src={game.coverUrl} title={game.title} className="ranking-cover" />
               <div className="ranking-copy">
                 <h3>{game.title}</h3>
                 <p>{game.genres.slice(0, 2).join(' · ')}</p>
@@ -537,10 +575,13 @@ function HistoryList({ userId, logs, emptyText, showRemovalNotes = false }) {
     {logs.map(log => (
       <article key={log.id} className="review-item">
         <div className="review-header">
-          <div>
-            <Link to={`/games/${log.game.id}`}><strong>{log.game.title}</strong></Link>
-            {log.rating && <p role="img" aria-label={`${log.rating} out of 5 stars`}>{stars(log.rating)}</p>}
-            <AchievementBadge progress={steam[log.game.id]} />
+          <div className="profile-game">
+            <GameCover src={log.game.coverUrl} title={log.game.title} className="profile-cover" />
+            <div>
+              <Link to={`/games/${log.game.id}`}><strong>{log.game.title}</strong></Link>
+              {log.rating && <p role="img" aria-label={`${log.rating} out of 5 stars`}>{stars(log.rating)}</p>}
+              <AchievementBadge progress={steam[log.game.id]} />
+            </div>
           </div>
           <span className="review-title">{[STATUS_LABELS[log.status], formatDate(log.updatedAt)].filter(Boolean).join(' · ')}</span>
         </div>
@@ -551,7 +592,7 @@ function HistoryList({ userId, logs, emptyText, showRemovalNotes = false }) {
   </div>
 }
 
-function ProfilePage({ user, library }) {
+function ProfilePage({ user, library, developerGames }) {
   const profile = useApi(signal => api.myProfile(signal), [user.id])
   const person = profile.data?.user.id === user.id ? profile.data.user : user
   const history = useApi(signal => api.myLogs({ limit: 50 }, signal), [library.version])
@@ -568,6 +609,7 @@ function ProfilePage({ user, library }) {
       <Link to="/profile/edit" className="secondary-button">Edit profile</Link>
     </div>
     <div className="list-grid">
+      {developerGames && <DeveloperDashboard games={developerGames} />}
       <div className="card-panel"><h2>Your library</h2>
         <p><Link to="/wishlist">Wishlist</Link>: {counts.wishlist ?? 0} · <Link to="/backlog">Backlog</Link>: {counts.backlog ?? 0}</p>
         <p>Playing: {counts.playing ?? 0} · Played: {counts.played ?? 0}</p>
@@ -701,7 +743,7 @@ function LibraryPage({ status, title, subtitle, emptyText, library, onError }) {
           <div className="game-grid">
             {list.data.logs.map(({ game }) => (
               <article key={game.id} className="game-card backlog-card">
-                {game.coverUrl ? <img src={game.coverUrl} alt={game.title} className="game-cover" /> : <div className="game-cover cover-fallback">Artwork unavailable</div>}
+                <GameCover src={game.coverUrl} title={game.title} />
                 <div className="game-card-body">
                   <h3>{game.title}</h3>
                   <p>{game.genres.slice(0, 2).join(' · ')}</p>
@@ -745,7 +787,12 @@ function UserProfilePage({ isAuthenticated, viewerId }) {
           ? <p role="status" className="subtle-text">{person.wishlistVisibility === 'followers' ? 'Only followers can see this wishlist.' : 'This wishlist is private.'}</p>
           : <LoadState loading={wishlist.loading} error={wishlist.error} onRetry={wishlist.reload}>
             {wishlist.data?.logs.length
-              ? <ul>{wishlist.data.logs.map(({ game }) => <li key={game.id}><Link to={`/games/${game.id}`}>{game.title}</Link></li>)}</ul>
+              ? <ul>{wishlist.data.logs.map(({ game }) => <li key={game.id}>
+                <div className="profile-game">
+                  <GameCover src={game.coverUrl} title={game.title} className="profile-cover" />
+                  <Link to={`/games/${game.id}`}>{game.title}</Link>
+                </div>
+              </li>)}</ul>
               : <p className="subtle-text">Nothing on this wishlist yet.</p>}
           </LoadState>}
       </div>
@@ -781,12 +828,17 @@ function App() {
   const loginInFlight = useRef(false)
   const isAuthenticated = Boolean(userProfile)
   const accountId = userProfile?.id
+  const hasDeveloperRole = userProfile?.role === 'developer'
   const developerGames = useApi(async signal => {
-    if (!accountId) return null
-    const { games } = await api.devGames(signal)
-    return { accountId, games }
-  }, [accountId])
-  const isDeveloper = developerGames.data?.accountId === accountId && Boolean(developerGames.data?.games?.length)
+    if (!hasDeveloperRole || !accountId) return null
+    const result = await api.devGames(signal)
+    if (!Array.isArray(result?.games)) throw new Error('SideQuest returned an invalid claimed-games response.')
+    return { accountId, games: result.games }
+  }, [accountId, hasDeveloperRole])
+  const activeDeveloperGames = hasDeveloperRole ? { ...developerGames,
+    data: developerGames.data?.accountId === accountId ? developerGames.data : null,
+  } : null
+  const isDeveloper = Boolean(activeDeveloperGames?.data?.games.length)
   const library = useLibrary(isAuthenticated)
   const steamLinked = useSteamLinked(isAuthenticated)
   const [actionError, setActionError] = useState('')
@@ -864,10 +916,11 @@ function App() {
         <Route path="/" element={<LandingPage isAuthenticated={isAuthenticated} wishlistProps={wishlistProps} />} />
         <Route path="/login" element={<LoginPage key="login" isAuthenticated={isAuthenticated} onLogin={login} onPasswordLogin={passwordLogin} onRegister={register} busy={busy} />} />
         <Route path="/register" element={<LoginPage key="register" registering isAuthenticated={isAuthenticated} onLogin={login} onPasswordLogin={passwordLogin} onRegister={register} busy={busy} />} />
+        <Route path="/community-guidelines" element={<CommunityGuidelines />} />
         <Route path="/games" element={<GameDiscoveryPage wishlistProps={wishlistProps} />} />
         <Route
           path="/games/:gameId"
-          element={<GameDetailsPage isAuthenticated={isAuthenticated} userId={userProfile?.id} library={library} onError={setActionError} />}
+          element={<GameDetailsPage key={accountId} developerGames={activeDeveloperGames} isAuthenticated={isAuthenticated} userId={userProfile?.id} library={library} onError={setActionError} />}
         />
         <Route path="/rankings" element={<RankingsPage wishlistProps={wishlistProps} />} />
         <Route path="/users/:userId" element={<UserProfilePage isAuthenticated={isAuthenticated} viewerId={accountId} />} />
@@ -877,7 +930,7 @@ function App() {
           path="/profile"
           element={
             <ProtectedRoute isAuthenticated={isAuthenticated}>
-              <ProfilePage user={userProfile} library={library} />
+              <ProfilePage user={userProfile} library={library} developerGames={activeDeveloperGames} />
             </ProtectedRoute>
           }
         />
@@ -908,7 +961,7 @@ function App() {
           }
         />
         <Route path="/steam" element={<ProtectedRoute isAuthenticated={isAuthenticated}><SteamPage library={library} onError={setActionError} /></ProtectedRoute>} />
-        <Route path="/dev" element={<ProtectedRoute isAuthenticated={isAuthenticated}><DeveloperPage games={developerGames} /></ProtectedRoute>} />
+        <Route path="/dev" element={<ProtectedRoute isAuthenticated={isAuthenticated}>{activeDeveloperGames ? <DeveloperPage key={accountId} games={activeDeveloperGames} /> : <NotFoundPage />}</ProtectedRoute>} />
         <Route path="/admin" element={<ProtectedRoute isAuthenticated={isAuthenticated}>{userProfile?.admin ? <AdminPage /> : <NotFoundPage />}</ProtectedRoute>} />
         <Route path="*" element={<NotFoundPage />} />
       </Routes>

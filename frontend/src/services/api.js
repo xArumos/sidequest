@@ -40,6 +40,13 @@ const id = value => encodeURIComponent(value)
 export const api = {
   games: ({ q, genre, platform, sort, page, limit } = {}, signal) =>
     request(`/games${query({ q, genre, platform, sort, page, limit })}`, { signal }),
+  async gameCatalogSummary(signal) {
+    const summary = await request('/games/catalog-summary', { signal })
+    if (!Number.isSafeInteger(summary?.importedTotal) || summary.importedTotal < 0) {
+      throw new ApiError('SideQuest returned an invalid catalog count.', 200)
+    }
+    return summary
+  },
   gameFilters: signal => request('/games/filters', { signal }),
   topGames: (limit, signal) => request(`/games/top${query({ limit })}`, { signal }),
   game: (gameId, signal) => request(`/games/${id(gameId)}`, { signal }),

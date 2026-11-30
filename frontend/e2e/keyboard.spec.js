@@ -48,6 +48,11 @@ test('[TC-A11Y-01] signs in with the keyboard only', async ({ page }) => {
   await page.keyboard.type('synthetic-password-for-browser-tests')
   await page.keyboard.press('Enter')
   await expect(page.getByRole('heading', { name: viewer.displayName })).toBeVisible()
+  const menu = page.getByRole('button', { name: 'Menu', exact: true })
+  if (await menu.isVisible()) {
+    await tabTo(page, menu)
+    await page.keyboard.press('Enter')
+  }
   await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible()
 })
 
@@ -89,8 +94,14 @@ test('[TC-A11Y-01] adds to and removes from the wishlist and backlog with the ke
   const remove = page.getByRole('button', { name: 'Remove from wishlist' })
   await expect(remove).toHaveAttribute('aria-pressed', 'true')
 
-  // Back up through the header to the Wishlist navigation link.
-  await tabTo(page, page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Wishlist' }), { back: true })
+  // Open the collapsed header on mobile before navigating to the wishlist.
+  const menu = page.getByRole('button', { name: 'Menu', exact: true })
+  const collapsed = await menu.isVisible()
+  if (collapsed) {
+    await tabTo(page, menu, { back: true })
+    await page.keyboard.press('Enter')
+  }
+  await tabTo(page, page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Wishlist' }), { back: !collapsed })
   await page.keyboard.press('Enter')
   await expect(page.getByRole('heading', { name: 'My Wishlist' })).toBeVisible()
   await tabTo(page, page.getByRole('button', { name: 'Remove from wishlist' }))
@@ -147,7 +158,7 @@ test('[TC-A11Y-01] filters and removes a developer review with the keyboard only
   await page.goto('/dev')
   const sort = page.getByRole('combobox', { name: 'Sort reviews' })
   await tabTo(page, sort)
-  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('o')
   await expect(page).toHaveURL(/\/dev\?sort=oldest$/)
   await tabTo(page, page.getByRole('button', { name: 'Clear filters' }))
   await page.keyboard.press('Enter')
@@ -157,7 +168,7 @@ test('[TC-A11Y-01] filters and removes a developer review with the keyboard only
   const opener = page.getByRole('button', { name: `Remove review by ${other.displayName}` })
   await tabTo(page, opener)
   await page.keyboard.press('Enter')
-  const reason = page.getByRole('textbox', { name: 'Reason for removal' })
+  const reason = page.getByRole('combobox', { name: 'Reason for removal' })
   await expect(reason).toBeFocused()
   // Cancel returns focus to the button that opened the form.
   await tabTo(page, page.getByRole('button', { name: 'Cancel' }))
@@ -170,7 +181,8 @@ test('[TC-A11Y-01] filters and removes a developer review with the keyboard only
   await page.keyboard.press('Enter')
   await expect(page.getByRole('alert')).toHaveText('Give a reason for removing this review.')
   await expect(reason).toBeFocused()
-  await page.keyboard.type('Synthetic spam.')
+  await page.keyboard.press('s')
+  await expect(reason).toHaveValue('Spam or advertising')
   await tabTo(page, page.getByRole('button', { name: 'Remove review' }))
   await page.keyboard.press('Enter')
   const status = page.getByRole('status').filter({ hasText: 'Review removed.' })

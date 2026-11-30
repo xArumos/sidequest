@@ -58,6 +58,10 @@ async function getGameById(id) {
   return Game.findById(id).lean();
 }
 
+function countImportedGames() {
+  return Game.countDocuments({ igdbId: { $gt: 0 } });
+}
+
 async function getGameFilters() {
   const [genres, platforms] = await Promise.all([
     Game.distinct('genres'), Game.distinct('platforms'),
@@ -138,6 +142,6 @@ async function computeSteamCoverage({ pcPlatforms = PC_PLATFORMS, sampleSize = 1
 }
 
 module.exports = {
-  findGames, topGames, getGameById, getGameFilters, findGamesBySteamAppIds, normalizeSteamAppId,
+  findGames, topGames, getGameById, getGameFilters, countImportedGames, findGamesBySteamAppIds, normalizeSteamAppId,
   computeSteamCoverage, PC_PLATFORMS, SORTS: Object.keys(SORTS),
 };

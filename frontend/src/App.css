@@ -11,12 +11,16 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 1rem;
   padding: 1.1rem 2rem;
   background: rgba(10, 12, 24, 0.92);
   border-bottom: 1px solid rgba(139, 146, 185, 0.2);
   backdrop-filter: blur(18px);
 }
+
+.topbar-content { display: contents; }
+.topbar .nav-toggle { display: none; }
 
 .brand {
   color: #f4f7ff;
@@ -199,7 +203,7 @@
 
 .game-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
   gap: 1.2rem;
 }
 
@@ -218,17 +222,47 @@
 .detail-cover,
 .ranking-cover {
   width: 100%;
-  object-fit: cover;
+  object-fit: contain;
   display: block;
+  aspect-ratio: 3 / 4;
+  background: #12182a;
+}
+
+.game-grid > .game-card {
+  width: 100%;
+  max-width: 20rem;
+  justify-self: center;
 }
 
 .game-cover {
-  height: 230px;
+  object-fit: cover;
+}
+
+.profile-game {
+  display: flex;
+  align-items: flex-start;
+  gap: .75rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.profile-cover {
+  flex: none;
+  width: 3rem;
+  aspect-ratio: 3 / 4;
+  object-fit: contain;
+  border-radius: .35rem;
+  background: #12182a;
+}
+
+.profile-cover.cover-fallback {
+  padding: .2rem;
+  font-size: .625rem;
+  text-align: center;
 }
 
 .detail-cover {
-  width: min(340px, 100%);
-  height: 430px;
+  width: min(322.5px, 100%);
   border-radius: 1rem;
   border: 1px solid rgba(139, 146, 185, 0.2);
 }
@@ -325,6 +359,13 @@ button:hover {
   gap: 0.75rem;
 }
 
+.game-actions { align-items: center; }
+.game-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 .nav-actions.auth-actions,
 .cta-row.auth-actions {
   display: flex;
@@ -371,6 +412,7 @@ button:hover {
 .stack-form textarea,
 .filter-panel input,
 .filter-panel select,
+.game-status select,
 .form-panel input,
 .form-panel textarea,
 .form-panel select {
@@ -560,9 +602,11 @@ button:hover {
 }
 
 .ranking-cover {
-  height: 112px;
   width: 100%;
-  border-radius: 0.75rem;
+  object-fit: contain;
+  display: block;
+  aspect-ratio: 3 / 4;
+  background: #12182a;
 }
 
 .ranking-score {
@@ -684,7 +728,6 @@ button:hover {
 }
 
 @media (max-width: 640px) {
-  .topbar,
   .site-footer,
   .profile-header,
   .section-header-inline {
@@ -693,15 +736,28 @@ button:hover {
   }
 
   .topbar {
-    padding: 1rem 1rem 1.25rem;
+    gap: 0.75rem;
+    padding: 0.75rem 1rem;
+  }
+
+  .topbar .nav-toggle {
+    display: inline-flex;
+    padding: 0.5rem 0.9rem;
+  }
+
+  .topbar-content {
+    display: none;
+    width: 100%;
+  }
+
+  .topbar-content[data-open="true"] {
+    display: grid;
+    gap: 0.85rem;
+    padding-block: 0.25rem;
   }
 
   .main-nav {
     gap: 0.75rem;
-  }
-
-  .page-shell {
-    width: min(100% - 1rem, 1200px);
   }
 
   .two-field-row {
@@ -713,8 +769,7 @@ button:hover {
   }
 
   .detail-cover {
-    width: 100%;
-    height: 320px;
+    width: min(240px, 100%);
   }
 }
 
@@ -723,7 +778,6 @@ button:hover {
 .game-card h3, .ranking-copy h3, .community-panel strong, .profile-header h1 { overflow-wrap: anywhere; }
 .game-card-body { flex: 1; }
 .game-card-body > .text-link { margin-top: auto; }
-.game-grid { grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); }
 fieldset { border: 0; padding: 0; min-width: 0; display: grid; gap: 1rem; }
 .stack-form select { padding: .8rem; background: #0c111f; color: #f6f8ff; border: 1px solid #626b89; border-radius: .8rem; }
 button:disabled { cursor: not-allowed; opacity: .65; transform: none; }
@@ -733,15 +787,13 @@ button:disabled { cursor: not-allowed; opacity: .65; transform: none; }
 /* .review-item p mutes text colour; errors inside review items must stay red. */
 [role="alert"], .review-item [role="alert"] { color: #ffc9c9; margin-bottom: 1rem; }
 @media (max-width: 400px) {
-  .ranking-row { grid-template-columns: 40px minmax(0, 1fr); }
-  .ranking-cover { display: none; }
+  .ranking-row { grid-template-columns: 40px 58px minmax(0, 1fr); }
   .topbar { position: static; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; }
 }
 .community-panel { display: flex; flex-direction: column; gap: .35rem; }
-.topbar { flex-wrap: wrap; }
 .rating-summary { flex-wrap: wrap; }
 .cover-fallback { display: grid; place-items: center; padding: 1rem; color: #b7bed6; background: #12182a; }
 .google-signin { display: flex; flex-direction: column; align-items: center; margin: 1.5rem 0 0; text-align: center; }
@@ -918,3 +970,41 @@ button:disabled { cursor: not-allowed; opacity: .65; transform: none; }
 .follow-summary p { margin: 0; }
 .follow-summary .form-error { flex-basis: 100%; }
 .follow-list { list-style: none; padding: 1rem 1.25rem; margin: 0 0 1rem; display: grid; gap: 0.5rem; }
+
+.community-guidelines {
+  max-width: 48rem;
+  margin-inline: auto;
+}
+
+.community-guidelines section {
+  margin-block-start: 1.5rem;
+}
+
+.ranking-cover.cover-fallback { padding: .25rem; font-size: .75rem; text-align: center; overflow-wrap: anywhere; }
+
+.stack-form .account-type-fields {
+  gap: .65rem;
+}
+
+.account-type-fields legend {
+  margin-bottom: .5rem;
+}
+
+.stack-form .account-type-fields label {
+  flex-direction: row;
+  align-items: baseline;
+  gap: .5rem;
+}
+
+.confirmation-dialog {
+  width: min(32rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  overflow: auto;
+  color: inherit;
+  background: #121929;
+  overflow-wrap: anywhere;
+}
+
+.confirmation-dialog::backdrop {
+  background: rgb(5 8 15 / 75%);
+}

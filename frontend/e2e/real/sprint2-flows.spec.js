@@ -86,10 +86,11 @@ test('[TC-E2E-07] follows unlock followers-only activity, and a developer filter
 
   // Removal needs a reason, and the review stops counting toward the rating.
   await page.getByRole('button', { name: `Remove review by ${pat.displayName}` }).click()
-  await page.getByRole('button', { name: 'Remove review' }).click()
-  await expect(page.getByRole('alert')).toHaveText('Give a reason for removing this review.')
-  await page.getByRole('textbox', { name: 'Reason for removal' }).fill('E2E: spam.')
-  await page.getByRole('button', { name: 'Remove review' }).click()
+  const dialog = page.getByRole('dialog', { name: `Remove review by ${pat.displayName}` })
+  await dialog.getByRole('button', { name: 'Remove review' }).click()
+  await expect(dialog.getByRole('alert')).toHaveText('Give a reason for removing this review.')
+  await dialog.getByRole('combobox', { name: 'Reason for removal' }).selectOption('Spam or advertising')
+  await dialog.getByRole('button', { name: 'Remove review' }).click()
   await expect(page.getByRole('status').filter({ hasText: 'Review removed.' })).toBeVisible()
   await expect(page.getByText('No reviews match these filters.')).toBeVisible()
   await page.getByRole('button', { name: 'Clear filters' }).click()
@@ -104,7 +105,7 @@ test('[TC-E2E-07] follows unlock followers-only activity, and a developer filter
   // The author still sees their removed review, with the developer's reason.
   await logIn(page, pat)
   await openGame(page, lantern, 'Lantern')
-  await expect(page.getByText(/A developer removed this review/)).toContainText('Reason: E2E: spam.')
+  await expect(page.getByText(/A developer removed this review/)).toContainText('Reason: Spam or advertising')
 })
 
 test('[TC-E2E-08] a player links a stubbed Steam account, syncs, and sees achievements beside their rating', async ({ page }) => {

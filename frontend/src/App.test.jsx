@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { vi } from 'vitest'
@@ -514,4 +514,89 @@ it('[TC-STEAM-04] sends signed-out visitors from /steam to sign in', async () =>
   visit('/steam')
   expect(await screen.findByRole('heading', { name: /sign in to continue/i })).toBeInTheDocument()
   expect(api.steamLibrary).not.toHaveBeenCalled()
+})
+
+it('renders all seven Community Guidelines sections directly for signed-out visitors', async () => {
+  visit('/community-guidelines')
+  expect(await screen.findByRole('heading', { name: 'Community Guidelines', level: 1 })).toBeInTheDocument()
+  const main = within(screen.getByRole('main'))
+  expect(main.getAllByRole('heading', { level: 2 }).map(heading => heading.textContent)).toEqual([
+    'Respect Other Users',
+    'Keep Reviews Relevant',
+    'No Spam or Advertising',
+    'No Inappropriate Content',
+    'Honest Reviews',
+    'Fair Developer Moderation',
+    'Respect User Privacy',
+  ])
+  expect(main.getByText(/must not remove reviews simply because/)).toHaveTextContent('low ratings')
+  expect(main.getByText(/developer identity is self-declared/i)).toBeInTheDocument()
+})
+
+it('navigates to the guidelines from the shared footer', async () => {
+  visit('/')
+  const footer = within(screen.getByRole('contentinfo'))
+  await userEvent.click(footer.getByRole('link', { name: 'Community Guidelines' }))
+  expect(await screen.findByRole('heading', { name: 'Community Guidelines' })).toBeInTheDocument()
+})
+
+it('links registration to the public guidelines without adding a consent field', async () => {
+  visit('/register')
+  await screen.findByRole('button', { name: 'Create account' })
+  const main = within(screen.getByRole('main'))
+  expect(main.queryByRole('checkbox')).not.toBeInTheDocument()
+  await userEvent.click(main.getByRole('link', { name: 'Community Guidelines' }))
+  expect(await screen.findByRole('heading', { name: 'Community Guidelines' })).toBeInTheDocument()
+})
+
+it('shows the imported catalog total independently of the featured games', async () => {
+  api.games.mockResolvedValue({ games: [celeste], page: 1, pages: 4, total: 4 })
+  api.gameCatalogSummary.mockResolvedValue({ importedTotal: 512 })
+  visit('/')
+  expect(await screen.findByText('512 games')).toBeInTheDocument()
+  expect(screen.getByText('Imported from IGDB')).toBeInTheDocument()
+  expect(screen.queryByText('4 games')).not.toBeInTheDocument()
+  api.gameCatalogSummary.mockResolvedValue({ importedTotal: 511 })
+  fireEvent.focus(window)
+  expect(await screen.findByText('511 games')).toBeInTheDocument()
+})
+
+it('shows count errors separately and displays zero after a successful retry', async () => {
+  api.gameCatalogSummary.mockRejectedValueOnce(new Error('Catalog count unavailable.'))
+  visit('/')
+  expect(await screen.findByText('Count unavailable')).toBeInTheDocument()
+  expect(screen.queryByText('0 games')).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Retry catalog count' }))
+  expect(await screen.findByText('0 games')).toBeInTheDocument()
+})
+
+const igdbCover = 'https://images.igdb.com/igdb/image/upload/t_cover_big/co39vc.jpg'
+const withCover = { ...celeste, title: 'Hades', coverUrl: igdbCover, summary: '', ratingCount: 4, reviewCount: 0 }
+
+it.each(['/games', '/rankings', `/games/${celeste.id}`, '/wishlist', '/backlog'])(
+  'shows the correct cover and fallback on %s', async path => {
+    auth.me.mockResolvedValue(user)
+    api.games.mockResolvedValue(page([withCover]))
+    api.topGames.mockResolvedValue({ games: [withCover], minCount: 3 })
+    api.game.mockResolvedValue({ game: withCover })
+    api.myLogs.mockResolvedValue({ logs: [{ game: withCover }], pages: 1 })
+    visit(path)
+    const cover = await screen.findByRole('img', { name: 'Hades' })
+    expect(cover).toHaveAttribute('src', igdbCover)
+    expect(cover).toHaveAttribute('loading', path === `/games/${celeste.id}` ? 'eager' : 'lazy')
+    fireEvent.error(cover)
+    expect(screen.getByRole('img', { name: 'Artwork unavailable for Hades' })).toBeInTheDocument()
+  },
+)
+
+it('renders artwork in personal and public game history', async () => {
+  auth.me.mockResolvedValue(user)
+  const logs = [{ id: 'log-1', game: withCover, status: 'played' }]
+  api.myLogs.mockResolvedValue({ logs, pages: 1 })
+  api.user.mockResolvedValue({ user })
+  api.userLogs.mockResolvedValue({ logs, pages: 1 })
+  visit('/profile')
+  expect(await screen.findByRole('img', { name: 'Hades' })).toHaveAttribute('src', igdbCover)
+  await userEvent.click(screen.getByRole('link', { name: 'View your public profile' }))
+  expect(await screen.findByRole('img', { name: 'Hades' })).toHaveAttribute('src', igdbCover)
 })
