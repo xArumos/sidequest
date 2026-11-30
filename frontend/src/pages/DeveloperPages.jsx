@@ -158,6 +158,7 @@ export function DeveloperModeration({ review, onRemoved }) {
     {review.rating != null && <p>Rating {review.rating} out of 5</p>}
     {review.text && <p>{review.text}</p>}
     <p className="subtle-text">The review is hidden from everyone else and no longer counts toward the rating. Its author still sees it with this reason.</p>
+    <p className="subtle-text">Review the <Link className="text-link" to="/community-guidelines" target="_blank" rel="noopener noreferrer">Community Guidelines (opens in a new tab)</Link> before removing this review.</p>
     <form className="stack-form" onSubmit={remove} noValidate>
       <fieldset disabled={busy}>
         <label>Reason for removal
