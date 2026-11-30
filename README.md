@@ -109,6 +109,7 @@ Profile history and wishlists are checked by `server/src/visibility.js`; denied 
 Reviews always appear on game pages and count toward game ratings, whatever the reviewer's activity setting.
 
 Request limits, error formats, and auth details are in [server/README.md](server/README.md).
+Every route, with its parameters, responses, and error codes, is documented in [docs/api.md](docs/api.md).
 
 ## Testing
 
