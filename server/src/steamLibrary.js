@@ -96,6 +96,15 @@ function sendPrivateProfile(res, privacy) {
   return res.status(403).json({ error: { code: 'STEAM_PROFILE_PRIVATE', message: PRIVACY_HELP[privacy], privacy } });
 }
 
+// A boolean query flag: 1/true or 0/false, absent meaning false.
+function flagParam(query, name) {
+  const value = textParam(query, name, { max: 5 });
+  if (!['', '0', '1', 'false', 'true'].includes(value)) {
+    throw new HttpError(400, 'INVALID_QUERY', `${name} must be 1 or 0.`);
+  }
+  return value === '1' || value === 'true';
+}
+
 const notLinked = () => new HttpError(409, 'STEAM_NOT_LINKED', 'Link a Steam account first.');
 
 // Achievement progress for one user and owned game, shared by
@@ -326,13 +335,14 @@ function createSteamLibraryRouter({
     }
     const page = intParam(req.query, 'page', { fallback: 1, min: 1, max: 100000 });
     const limit = intParam(req.query, 'limit', { fallback: 20, min: 1, max: 100 });
-    const unmatched = textParam(req.query, 'unmatched', { max: 5 });
-    if (!['', '0', '1', 'false', 'true'].includes(unmatched)) {
-      throw new HttpError(400, 'INVALID_QUERY', 'unmatched must be 1 or 0.');
-    }
+    const unmatched = flagParam(req.query, 'unmatched');
+    const unplayed = flagParam(req.query, 'unplayed');
+    if (unmatched && unplayed) throw new HttpError(400, 'INVALID_QUERY', 'Use unmatched or unplayed, not both.');
 
     const filter = { user: user._id };
-    if (unmatched === '1' || unmatched === 'true') filter.gameId = null;
+    if (unmatched) filter.gameId = null;
+    // Matched games never played: candidates for the backlog (#90).
+    if (unplayed) Object.assign(filter, { gameId: { $ne: null }, playtimeMinutes: 0 });
     const [entries, total] = await Promise.all([
       SteamLibrary.find(filter).sort(SORTS[sort]).skip((page - 1) * limit).limit(limit).lean(),
       SteamLibrary.countDocuments(filter),
