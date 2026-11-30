@@ -16,16 +16,17 @@ const { createSteamLibraryRouter, createUserAchievementsRouter, createSteamAchie
 // Steam is optional: without `steamConfig`/`steamApi` the Steam data routes answer
 // 503 STEAM_UNAVAILABLE, linking still works (it needs no API key), and
 // /users/:id/games/:gameId/achievements answers { achievements: null }.
+// `fetchSteam` replaces fetch for Steam's OpenID check; only the e2e server sets it.
 function createApiRouters({
   requireAuth, rankingMinCount, revokeUserSessions, secureCookies,
-  frontendOrigin, steamConfig = { enabled: false }, steamApi = null,
+  frontendOrigin, steamConfig = { enabled: false }, steamApi = null, fetchSteam,
 }) {
   // One achievements cache for both achievement routes.
   const achievements = createSteamAchievements({ steamApi });
   return {
     '/games': createGamesRouter({ rankingMinCount }),
     '/steam': [
-      createSteamRouter({ requireAuth, frontendOrigin, steamConfig, steamApi }),
+      createSteamRouter({ requireAuth, frontendOrigin, steamConfig, steamApi, ...(fetchSteam && { fetchSteam }) }),
       createSteamLibraryRouter({ requireAuth, steamConfig, steamApi, achievements }),
     ],
     '/feed': createFeedRouter({ requireAuth }),

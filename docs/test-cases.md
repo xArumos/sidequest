@@ -418,13 +418,13 @@ Where each case is covered in code, as of 2026-11-30. Test names are quoted from
 
 | Case | Automated coverage | Still manual |
 |---|---|---|
-| TC-RATE-01 | `server/test/logs.test.js` "posts a rating and review and updates the game average"; `frontend/src/components/ReviewForm.test.jsx` [TC-RATE-01]; `frontend/src/App.test.jsx` [TC-RATE-01] | Full browser flow |
-| TC-LOGIN-01 | `server/test/auth.test.js` Google and password login; `server/test/users.test.js` "public profile and history…" (PBI-03); `frontend/src/App.test.jsx` [TC-LOGIN-01] | Full browser flow (`frontend/e2e/`, see the regression run) |
+| TC-RATE-01 | `server/test/logs.test.js` "posts a rating and review and updates the game average"; `frontend/src/components/ReviewForm.test.jsx` [TC-RATE-01]; `frontend/src/App.test.jsx` [TC-RATE-01]; browser: [TC-E2E-03], [TC-E2E-06] | — |
+| TC-LOGIN-01 | `server/test/auth.test.js` Google and password login; `server/test/users.test.js` "public profile and history…" (PBI-03); `frontend/src/App.test.jsx` [TC-LOGIN-01]; browser: [TC-E2E-03], [TC-E2E-06] | — |
 | TC-SORT-01 | `server/test/games.test.js` "searches, filters, and sorts together"; `database/tests/games.test.js` filter and sort tests; `frontend/src/App.test.jsx` [TC-FE-APP-14] | — |
 | TC-USRDATA-01 | `server/test/users.test.js` "adds and removes wishlist games"; `frontend/src/App.test.jsx` [TC-USRDATA-01]; `frontend/src/components/GameCard.test.jsx` [TC-FE-WISHLIST-01/02] | — |
 | TC-USRDATA-02 | `server/test/users.test.js` "adds and removes backlog games, keeping any rating"; `frontend/src/App.test.jsx` [TC-USRDATA-02-backlog] | — |
 | TC-STEAM-01 | Linking: `server/test/steam.test.js`; `frontend/src/components/SteamConnection.test.jsx` [PBI-23]. Library sync: `server/test/steamLibrary.test.js`; `SteamConnection.test.jsx` [TC-STEAM-01]. Catalog matching: `database/tests/steamMatch.test.js` and `server/test/steamLibrary.test.js` "catalog matching". Achievements: `server/test/steamAchievements.test.js`; `frontend/src/components/SteamLibrary.test.jsx` [PBI-24]. Achievements by SideQuest game, with activity privacy (PBI-26): `server/test/userAchievements.test.js`; `frontend/src/App.test.jsx` [TC-STEAM-01] game page progress | Real Steam accounts |
-| TC-FRIEND-01 | `server/test/follows.test.js` (one-way follows, see open question 3) | Friend requests, if two-way friends are chosen |
+| TC-FRIEND-01 | `server/test/follows.test.js`; `frontend/src/components/FollowSummary.test.jsx` and `frontend/src/pages/FollowListPage.test.jsx` [TC-FRIEND-01]; browser: [TC-E2E-07] (one-way follows, see `docs/decisions.md` D2) | — |
 | TC-DEV-01 | `server/test/developers.test.js`; `frontend/src/pages/DeveloperPages.test.jsx` | — |
 | TC-DEV-02 | `server/test/developers.test.js`; `frontend/src/pages/DeveloperPages.test.jsx` | — |
 | TC-RATE-02 | `server/test/logs.test.js` "accepts ratings 1 to 5 and rejects everything else"; `database/tests/models.test.js` "Review rating"; `frontend/src/components/RatingInput.test.jsx` [TC-RATE-02] | — |
@@ -439,6 +439,17 @@ Where each case is covered in code, as of 2026-11-30. Test names are quoted from
 | TC-PRIV-01 | `server/test/privacy.test.js` | — |
 | TC-DEV-03 | `server/test/dev-reviews.test.js`; `frontend/src/pages/DeveloperPages.test.jsx` | — |
 | TC-A11Y-01 | `frontend/src/components/Layout.test.jsx` [TC-FE-NAV-01–03]; `frontend/src/components/RatingInput.test.jsx` [TC-FE-RATE-01]; `frontend/e2e/frontend.spec.js` [TC-FE-BROWSER-02] | Screen reader pass |
+
+### Full-stack browser flows (PBI-34, #78, #79)
+
+`npm run test:e2e --prefix frontend` runs these in Chromium against the real API and an in-memory MongoDB seeded from `server/test/e2e/seed.js`. Only Google and Steam are stubbed, at their boundaries (`server/test/e2e/server.js`).
+
+| Test | File | Flow |
+|---|---|---|
+| TC-E2E-01–05 | `frontend/e2e/real/full-stack.spec.js` | Browse and filter the catalog; public profiles; rate, review and log out; stubbed Google sign-in; delete an account |
+| TC-E2E-06 | `frontend/e2e/real/sprint1-flow.spec.js` | #78: register → search → rate and review → the average updates → rankings → combined filters → wishlist and backlog → follow a friend and read their public wishlist → log out |
+| TC-E2E-07 | `frontend/e2e/real/sprint2-flows.spec.js` | #79: followers-only activity blocks a stranger and a non-follower → follow unlocks it → a developer filters reviews (kept in the URL) and removes one with a reason → the rating updates and the author sees the reason |
+| TC-E2E-08 | `frontend/e2e/real/sprint2-flows.spec.js` | #79: link a stubbed Steam account → sync → matched and unmatched games → rate the matched game → achievement progress beside the rating and in the profile history |
 
 ### Regression run before the demo
 
