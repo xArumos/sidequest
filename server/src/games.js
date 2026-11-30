@@ -1,6 +1,7 @@
 const { Router } = require('express');
+const { igdbCoverUrl } = require('./igdbCover');
 const Review = require('sidequest-database/models/Review');
-const { findGames, topGames, getGameById, getGameFilters, SORTS } = require('sidequest-database/games');
+const { findGames, topGames, getGameById, getGameFilters, countImportedGames, SORTS } = require('sidequest-database/games');
 const { HttpError, textParam, intParam, objectIdParam } = require('./http');
 
 function gameSummary(game) {
@@ -8,7 +9,7 @@ function gameSummary(game) {
     id: String(game._id),
     title: game.title,
     slug: game.slug ?? '',
-    coverUrl: game.coverUrl ?? '',
+    coverUrl: igdbCoverUrl(game.coverUrl) || igdbCoverUrl(game.cover?.image_id) || igdbCoverUrl(game.cover?.url),
     genres: game.genres ?? [],
     platforms: game.platforms ?? [],
     releaseDate: game.releaseDate ?? null,
@@ -33,6 +34,11 @@ function createGamesRouter({ rankingMinCount = 3 } = {}) {
       limit: intParam(req.query, 'limit', { fallback: 20, min: 1, max: 50 }),
     });
     res.json({ ...result, games: result.games.map(gameSummary) });
+  });
+
+  router.get('/catalog-summary', async (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ importedTotal: await countImportedGames() });
   });
 
   router.get('/filters', async (_req, res) => {

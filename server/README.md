@@ -249,7 +249,18 @@ npm run import:games -- --limit 7002
 
 IGDB has 7,002 games that pass the import's filter (more than 20 ratings, main versions only; counted 2026-11-29), so this imports all of them. A smaller `--limit` such as 500 is fine for a quick local setup.
 
-The import upserts by IGDB id, so re-running it refreshes titles, covers, genres, platforms, and Steam app IDs without touching stored ratings. Requests are throttled to IGDB's limit of 4 per second. Tests use `test/fixtures/igdb-games.json` and never call the live API.
+Run the commands from `server/`. The importer prints the selected MongoDB database name and the final count of stored IGDB records. The homepage reads that same count from `GET /api/games/catalog-summary`. Confirm the API and import command use the same database when checking the result.
+
+The import upserts by IGDB ID. Re-running it refreshes metadata and preserves game IDs, ratings, and relationships. If IGDB omits a cover, the import keeps the existing URL. Requests are spaced at IGDB’s four-per-second limit. Tests exercise the importer with fixtures.
+
+To inspect or repair covers for existing games, including titles outside the popular-games import query:
+
+```bash
+npm run import:games -- --covers-only --dry-run
+npm run import:games -- --covers-only
+```
+
+The first command reports how many existing IDs were checked, had cover data, had no cover data in the response, or were absent from the response. It also reports how many stored URLs differ. The second command applies only those cover changes and never inserts games. The report checks IGDB metadata. It does not test image delivery from the CDN.
 
 ### Refreshing the catalog
 
@@ -263,7 +274,7 @@ npm run steam-coverage          # optional: check Steam ID coverage afterwards
 ```
 
 - **How long it takes:** the import fetches 500 games per IGDB request, spaced at 4 requests per second. On 2026-11-29 the full 7,002-game import took about 12 seconds; 500 games take about 2.
-- **What changes:** each game is upserted by `igdbId`. Titles, covers, genres, platforms, release dates, summaries and `steamAppIds` are overwritten with IGDB's current values. Ratings, reviews, logs and `ratingCount`/`ratingAvg` are never touched.
+- **What changes:** each game is upserted by `igdbId`. Titles, covers, genres, platforms, release dates, summaries and `steamAppIds` are refreshed from IGDB. A missing upstream cover preserves the stored cover. Ratings, reviews, logs and `ratingCount`/`ratingAvg` are never touched.
 - **What doesn't change:** games are never deleted. A game that drops out of IGDB's top N stays in the catalog with its last imported data, so existing reviews keep working. Raising `--limit` adds games; lowering it removes nothing.
 - **Steam matching:** after a refresh, each user's next `POST /api/steam/sync` re-matches their library, so new or corrected `steamAppIds` take effect without extra steps.
 

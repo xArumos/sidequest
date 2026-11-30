@@ -4,6 +4,7 @@ import './App.css'
 import Layout from './components/Layout'
 import CommunityGuidelines from './pages/CommunityGuidelines'
 import GameCard from './components/GameCard'
+import GameCover from './components/GameCover'
 import ReviewForm from './components/ReviewForm'
 import SteamConnection from './components/SteamConnection'
 import { UserGameSteamProgress } from './components/SteamProgress'
@@ -137,6 +138,12 @@ function ActivityFeed() {
 }
 
 function LandingPage({ isAuthenticated, wishlistProps }) {
+  const { data: catalog, error: catalogError, loading: loadingCatalog, reload: reloadCatalog } =
+    useApi(api.gameCatalogSummary, [])
+  useEffect(() => {
+    window.addEventListener('focus', reloadCatalog)
+    return () => window.removeEventListener('focus', reloadCatalog)
+  }, [reloadCatalog])
   const top = useApi(signal => api.topGames(3, signal), [])
   const popular = useApi(signal => api.games({ sort: 'popular', limit: 3 }, signal), [])
   const topGame = top.data?.games[0]
@@ -146,7 +153,6 @@ function LandingPage({ isAuthenticated, wishlistProps }) {
       meta: topGame ? ratingLabel(topGame) : `Games need ${top.data?.minCount ?? 3}+ ratings to rank` },
     { label: 'Most Rated', value: mostRated?.ratingCount ? mostRated.title : 'No ratings yet',
       meta: mostRated?.ratingCount ? ratingLabel(mostRated) : 'Be the first to rate a game' },
-    { label: 'In the Catalog', value: popular.data ? `${popular.data.total} games` : '—', meta: 'Imported from IGDB' },
   ]
   const featured = top.data?.games.length ? top.data.games : popular.data?.games ?? []
 
@@ -197,6 +203,14 @@ function LandingPage({ isAuthenticated, wishlistProps }) {
             <span>{item.meta}</span>
           </div>
         ))}
+        <div className="community-panel card-panel">
+          <p className="eyebrow">Imported from IGDB</p>
+          {catalogError ? <>
+            <strong>Count unavailable</strong>
+            <button type="button" className="secondary-button" onClick={reloadCatalog}>Retry catalog count</button>
+          </> : loadingCatalog && !catalog ? <strong role="status">Loading catalog count…</strong>
+            : <strong>{catalog.importedTotal.toLocaleString()} {catalog.importedTotal === 1 ? 'game' : 'games'}</strong>}
+        </div>
       </section>
 
       {isAuthenticated && <ActivityFeed />}
@@ -385,9 +399,7 @@ function GameDetailsPage({ isAuthenticated, userId, library, onError }) {
   return (
     <section className="content-section">
       <div className="game-detail-hero card-panel">
-        {details.coverUrl
-          ? <img src={details.coverUrl} alt={details.title} className="detail-cover" />
-          : <div role="img" aria-label={`Artwork unavailable for ${details.title}`} className="detail-cover cover-fallback">Artwork unavailable</div>}
+        <GameCover src={details.coverUrl} title={details.title} className="detail-cover" loading="eager" />
         <div className="detail-copy">
           <p className="eyebrow">{details.genres.join(' · ')}</p>
           <h1>{details.title}</h1>
@@ -497,7 +509,7 @@ function RankingsPage({ wishlistProps }) {
           {games.map((game, index) => (
             <div className="ranking-row card-panel" key={game.id}>
               <div className="rank-number">#{index + 1}</div>
-              {game.coverUrl ? <img src={game.coverUrl} alt={game.title} className="ranking-cover" /> : <div className="ranking-cover cover-fallback" />}
+              <GameCover src={game.coverUrl} title={game.title} className="ranking-cover" />
               <div className="ranking-copy">
                 <h3>{game.title}</h3>
                 <p>{game.genres.slice(0, 2).join(' · ')}</p>
@@ -539,10 +551,13 @@ function HistoryList({ userId, logs, emptyText, showRemovalNotes = false }) {
     {logs.map(log => (
       <article key={log.id} className="review-item">
         <div className="review-header">
-          <div>
-            <Link to={`/games/${log.game.id}`}><strong>{log.game.title}</strong></Link>
-            {log.rating && <p role="img" aria-label={`${log.rating} out of 5 stars`}>{stars(log.rating)}</p>}
-            <AchievementBadge progress={steam[log.game.id]} />
+          <div className="profile-game">
+            <GameCover src={log.game.coverUrl} title={log.game.title} className="profile-cover" />
+            <div>
+              <Link to={`/games/${log.game.id}`}><strong>{log.game.title}</strong></Link>
+              {log.rating && <p role="img" aria-label={`${log.rating} out of 5 stars`}>{stars(log.rating)}</p>}
+              <AchievementBadge progress={steam[log.game.id]} />
+            </div>
           </div>
           <span className="review-title">{[STATUS_LABELS[log.status], formatDate(log.updatedAt)].filter(Boolean).join(' · ')}</span>
         </div>
@@ -703,7 +718,7 @@ function LibraryPage({ status, title, subtitle, emptyText, library, onError }) {
           <div className="game-grid">
             {list.data.logs.map(({ game }) => (
               <article key={game.id} className="game-card backlog-card">
-                {game.coverUrl ? <img src={game.coverUrl} alt={game.title} className="game-cover" /> : <div className="game-cover cover-fallback">Artwork unavailable</div>}
+                <GameCover src={game.coverUrl} title={game.title} />
                 <div className="game-card-body">
                   <h3>{game.title}</h3>
                   <p>{game.genres.slice(0, 2).join(' · ')}</p>
@@ -747,7 +762,12 @@ function UserProfilePage({ isAuthenticated, viewerId }) {
           ? <p role="status" className="subtle-text">{person.wishlistVisibility === 'followers' ? 'Only followers can see this wishlist.' : 'This wishlist is private.'}</p>
           : <LoadState loading={wishlist.loading} error={wishlist.error} onRetry={wishlist.reload}>
             {wishlist.data?.logs.length
-              ? <ul>{wishlist.data.logs.map(({ game }) => <li key={game.id}><Link to={`/games/${game.id}`}>{game.title}</Link></li>)}</ul>
+              ? <ul>{wishlist.data.logs.map(({ game }) => <li key={game.id}>
+                <div className="profile-game">
+                  <GameCover src={game.coverUrl} title={game.title} className="profile-cover" />
+                  <Link to={`/games/${game.id}`}>{game.title}</Link>
+                </div>
+              </li>)}</ul>
               : <p className="subtle-text">Nothing on this wishlist yet.</p>}
           </LoadState>}
       </div>

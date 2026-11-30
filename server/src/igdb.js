@@ -40,6 +40,15 @@ function createIgdbClient({ clientId, clientSecret, fetch = globalThis.fetch, no
     let response = await send(endpoint, apicalypse, await getToken());
     // A revoked or expired token gets one retry with a fresh token.
     if (response.status === 401) response = await send(endpoint, apicalypse, await getToken({ refresh: true }));
+    if (response.status === 429) {
+      const header = response.headers.get('Retry-After');
+      const seconds = header !== null && /^\d+$/.test(header) ? Number(header) : null;
+      const delay = seconds !== null ? seconds * 1000 : header === null ? 1000 : Date.parse(header) - now();
+      if (Number.isFinite(delay) && delay <= 30000) {
+        await sleep(Math.max(1000, delay));
+        response = await send(endpoint, apicalypse, await getToken());
+      }
+    }
     if (!response.ok) throw new Error(`IGDB ${endpoint} request failed with status ${response.status}.`);
     return response.json();
   }
