@@ -159,8 +159,8 @@ function LandingPage({ isAuthenticated, wishlistProps }) {
             <span>Find your next favorite game.</span>
           </div>
           <div className="stat-block accent">
-            <strong>Build your game library</strong>
-            <span>Save games to your wishlist and track what you’ve played.</span>
+            <strong>Share</strong>
+            <span>Share your game reviews and public wishlist with friends.</span>
           </div>
         </div>
       </section>
