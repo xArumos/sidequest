@@ -38,6 +38,7 @@ describe('developer access and review moderation (PBI-32)', () => {
     alice = await api.signIn('alice');
     bob = await api.signIn('bob');
     dev = await api.signIn('dev');
+    await api.setRole(dev, 'developer');
   });
 
   const approve = (who, target = game) => GameDeveloper.create({ user: who.id, game: target._id, status: 'approved' });
@@ -128,6 +129,7 @@ describe('developer access and review moderation (PBI-32)', () => {
       await GameDeveloper.create({ user: dev.id, game: game._id, status: 'pending' });
       const games = await api.request('/dev/games', { cookie: dev.cookie });
       assert.deepEqual(games.body.games.map(item => item.title), ['Hades']);
+      await api.setRole(alice, 'developer');
       assert.deepEqual((await api.request('/dev/games', { cookie: alice.cookie })).body, { games: [] });
       assert.equal((await api.request('/dev/games')).status, 401);
     });
@@ -169,6 +171,8 @@ describe('developer access and review moderation (PBI-32)', () => {
     test('only developers of that game can remove a review, with a reason', async () => {
       assert.equal((await remove(alice, reviewId)).status, 403);
       await approve(bob, other);
+      assert.equal((await remove(bob, reviewId)).body.error.code, 'DEVELOPER_ROLE_REQUIRED', 'approved but a regular account');
+      await api.setRole(bob, 'developer');
       assert.equal((await remove(bob, reviewId)).body.error.code, 'NOT_DEVELOPER', 'a developer of another game');
       assert.equal((await api.request(`/dev/reviews/${reviewId}`, { method: 'DELETE', body: { reason: 'x' } })).status, 401);
       for (const body of [{}, { reason: '  ' }, { reason: 'x'.repeat(501) }, { reason: ['x'] }]) {

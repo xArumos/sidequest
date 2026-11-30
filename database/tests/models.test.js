@@ -86,6 +86,31 @@ describe('User admin flag', () => {
   });
 });
 
+describe('User role', () => {
+  it('defaults to regular with no pending account-type choice', () => {
+    const user = new User({ googleId: 'g-3', email: 'c@example.com', displayName: 'C' });
+    expect(user.role).toBe('regular');
+    expect(user.accountTypePending).toBe(false);
+  });
+
+  it('accepts regular and developer and rejects other roles', async () => {
+    const user = new User({ googleId: 'g-4', email: 'd@example.com', displayName: 'D', role: 'developer' });
+    await expect(user.validate()).resolves.toBeUndefined();
+    for (const role of ['admin', 'moderator', '']) {
+      user.role = role;
+      await expect(user.validate()).rejects.toThrow(mongoose.Error.ValidationError);
+    }
+  });
+
+  it('reads an account saved before roles existed as regular', async () => {
+    const { insertedId } = await User.collection.insertOne({ googleId: 'g-legacy', email: 'e@example.com', displayName: 'E' });
+    const user = await User.findById(insertedId);
+    expect(user.role).toBe('regular');
+    expect(user.accountTypePending).toBe(false);
+    expect(await User.countDocuments({ role: 'developer' })).toBe(0);
+  });
+});
+
 describe('Game', () => {
   it('starts with no rating and allows several games without an IGDB id', async () => {
     const [a] = await Game.create([{ title: 'Hades' }, { title: 'Celeste' }]);

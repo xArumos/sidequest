@@ -2,6 +2,7 @@ const { Router } = require('express');
 const Game = require('sidequest-database/models/Game');
 const GameDeveloper = require('sidequest-database/models/GameDeveloper');
 const Review = require('sidequest-database/models/Review');
+const User = require('sidequest-database/models/User');
 const { recalculateGameRating } = require('sidequest-database/ratings');
 const { findDeveloperReviews, REVIEW_SORTS } = require('sidequest-database/reviews');
 const { gameSummary } = require('./games');
@@ -11,6 +12,20 @@ const { HttpError, textParam, intParam, objectIdParam } = require('./http');
 const MAX_TEXT = 500;
 const notDeveloper = () => new HttpError(403, 'NOT_DEVELOPER', 'Only approved developers of this game can do that.');
 
+// Allows only signed-in accounts whose persistent role is `developer` (#117). The role
+// is read from the database on every request, like the admin flag, so changing it with
+// scripts/set-role.js takes effect immediately. It is checked before, and in addition
+// to, the game-specific approval: an approved GameDeveloper request on a regular
+// account grants nothing.
+async function requireDeveloperRole(req, _res, next) {
+  if (!req.session?.userId) throw new HttpError(401, 'UNAUTHENTICATED', 'Please sign in.');
+  const user = await User.findById(req.session.userId, 'role').lean();
+  if (user?.role !== 'developer') {
+    throw new HttpError(403, 'DEVELOPER_ROLE_REQUIRED', 'Only Game Developer accounts can do that.');
+  }
+  return next();
+}
+
 async function isApprovedDeveloper(userId, gameId) {
   return Boolean(await GameDeveloper.exists({ user: userId, game: gameId, status: 'approved' }));
 }
@@ -19,15 +34,16 @@ async function approvedGameIds(userId) {
   return GameDeveloper.find({ user: userId, status: 'approved' }).distinct('game');
 }
 
-// Allows the request only for a signed-in, approved developer of the game named by
-// req.params[gameIdParam]. Mount it after requireAuth; it also answers 401 on its own.
+// Allows the request only for a signed-in developer account that is an approved
+// developer of the game named by req.params[gameIdParam]. Mount it after requireAuth;
+// it also answers 401 on its own.
 function requireDeveloper(gameIdParam = 'id') {
-  return async (req, res, next) => {
-    if (!req.session?.userId) throw new HttpError(401, 'UNAUTHENTICATED', 'Please sign in.');
+  const approvedForGame = async (req, _res, next) => {
     const gameId = objectIdParam(req.params[gameIdParam], 'game id');
     if (!await isApprovedDeveloper(req.session.userId, gameId)) throw notDeveloper();
     return next();
   };
+  return [requireDeveloperRole, approvedForGame];
 }
 
 // What the requester sees of their own request.
@@ -151,9 +167,12 @@ function reasonParam(req) {
 
 function createDevelopersRouter({ requireAuth }) {
   const router = Router();
+  // Every route here needs a developer account. Not router.use(): this router is
+  // mounted at /api itself, so that would guard every other route too.
+  const developerAccount = [requireAuth, requireDeveloperRole];
 
   // Ask to be recognized as a developer of a game (PBI-32, TC-DEV-01).
-  router.post('/games/:id/developer-requests', requireAuth, async (req, res) => {
+  router.post('/games/:id/developer-requests', developerAccount, async (req, res) => {
     const gameId = objectIdParam(req.params.id, 'game id');
     const justification = req.is('application/json') ? req.body?.justification : undefined;
     if (typeof justification !== 'string' || !justification.trim() || justification.trim().length > MAX_TEXT) {
@@ -174,21 +193,21 @@ function createDevelopersRouter({ requireAuth }) {
   });
 
   // The caller's own request for a game, or null.
-  router.get('/games/:id/developer-requests/me', requireAuth, async (req, res) => {
+  router.get('/games/:id/developer-requests/me', developerAccount, async (req, res) => {
     const gameId = objectIdParam(req.params.id, 'game id');
     const request = await GameDeveloper.findOne({ user: req.session.userId, game: gameId }).lean();
     res.json({ request: request ? ownRequest(request) : null });
   });
 
   // Games the caller is an approved developer of, by title.
-  router.get('/dev/games', requireAuth, async (req, res) => {
+  router.get('/dev/games', developerAccount, async (req, res) => {
     const games = await Game.find({ _id: { $in: await approvedGameIds(req.session.userId) } })
       .sort({ title: 1, _id: 1 }).lean();
     res.json({ games: games.map(gameSummary) });
   });
 
   // Reviews across all of the caller's games, optionally narrowed with gameId.
-  router.get('/dev/reviews', requireAuth, async (req, res) => {
+  router.get('/dev/reviews', developerAccount, async (req, res) => {
     const filters = parseReviewQuery(req.query, { allowGameId: true });
     const gameIds = await approvedGameIds(req.session.userId);
     if (filters.gameId && !gameIds.some(id => String(id) === filters.gameId.toLowerCase())) throw notDeveloper();
@@ -202,7 +221,7 @@ function createDevelopersRouter({ requireAuth }) {
   });
 
   // Soft-delete a review that breaks the guidelines (PBI-32, TC-DEV-02).
-  router.delete('/dev/reviews/:reviewId', requireAuth, async (req, res) => {
+  router.delete('/dev/reviews/:reviewId', developerAccount, async (req, res) => {
     const reviewId = objectIdParam(req.params.reviewId, 'review id');
     const reason = reasonParam(req);
     const review = await Review.findById(reviewId).lean();
@@ -221,4 +240,6 @@ function createDevelopersRouter({ requireAuth }) {
   return router;
 }
 
-module.exports = { createDevelopersRouter, requireDeveloper, decideDeveloperRequest, isApprovedDeveloper, ownRequest };
+module.exports = {
+  createDevelopersRouter, requireDeveloper, requireDeveloperRole, decideDeveloperRequest, isApprovedDeveloper, ownRequest,
+};

@@ -44,16 +44,35 @@ test('accounts and sessions persist in MongoDB across app instances', { timeout:
   assert.equal(login.status, 200);
   const user = (await login.json()).user;
   const cookie = login.headers.get('set-cookie').split(';')[0];
+  // A new Google account may choose its account type (#118).
+  assert.deepEqual([user.role, user.accountTypePending], ['regular', true]);
   const second = await serve();
   const me = await fetch(second + '/me', { headers: { Cookie: cookie } });
   assert.equal(me.status, 200);
-  assert.equal((await me.json()).user.id, user.id);
+  const restored = (await me.json()).user;
+  assert.equal(restored.id, user.id);
+  assert.equal(restored.accountTypePending, true, 'eligibility survives a refresh on another instance');
   assert.equal(await User.countDocuments({ googleId }), 1);
   assert.equal(await connection.collection(collectionName).countDocuments(), 1);
+  const choose = base => fetch(base + '/account-type', {
+    method: 'POST', headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ role: 'developer', developerCertification: true }),
+  });
+  const chosen = await choose(second);
+  assert.equal(chosen.status, 200);
+  const developer = (await chosen.json()).user;
+  assert.deepEqual([developer.role, developer.accountTypePending], ['developer', false]);
+  assert.equal((await choose(first)).status, 409, 'a repeat on another instance is rejected');
   const logout = await fetch(second + '/logout', { method: 'POST', headers: { Origin: origin, Cookie: cookie } });
   assert.equal(logout.status, 204);
   assert.equal((await fetch(first + '/me', { headers: { Cookie: cookie } })).status, 401);
   assert.equal(await connection.collection(collectionName).countDocuments(), 0);
+  const again = await fetch(first + '/google', {
+    method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ credential: 'integration-test-credential' }),
+  });
+  const returning = (await again.json()).user;
+  assert.deepEqual([returning.id, returning.role, returning.accountTypePending], [user.id, 'developer', false]);
 });
 
 test('password accounts persist, enforce unique identifiers, and remain separate from Google', { timeout: 20000 }, async t => {

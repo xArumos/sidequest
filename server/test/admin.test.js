@@ -33,6 +33,7 @@ describe('admin developer requests', () => {
     alice = await api.signIn('alice');
     bob = await api.signIn('bob');
     await User.updateOne({ _id: admin.id }, { admin: true });
+    await Promise.all([api.setRole(alice, 'developer'), api.setRole(bob, 'developer')]);
   });
 
   const ask = (who, game, justification) => api.request(`/games/${game._id}/developer-requests`, {

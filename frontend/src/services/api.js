@@ -66,6 +66,9 @@ export const api = {
   following: (userId, { page, limit } = {}, signal) => request(`/users/${id(userId)}/following${query({ page, limit })}`, { signal }),
   userLogs: (userId, { page, limit } = {}, signal) => request(`/users/${id(userId)}/logs${query({ page, limit })}`, { signal }),
   userWishlist: (userId, { page, limit } = {}, signal) => request(`/users/${id(userId)}/wishlist${query({ page, limit })}`, { signal }),
+  // First-sign-in account type choice for a new Google account (#118). Resolves to { user }.
+  chooseAccountType: ({ role, developerCertification }) =>
+    request('/auth/account-type', { method: 'POST', body: { role, developerCertification } }),
   // Developer access and review moderation (PBI-32, PBI-33) and admin tooling (#93).
   myDeveloperRequest: (gameId, signal) => request(`/games/${id(gameId)}/developer-requests/me`, { signal }),
   requestDeveloperAccess: (gameId, justification) =>

@@ -116,7 +116,7 @@ describe('Origin check', () => {
 
   test('discovers every mounted state-changing route', () => {
     const names = routes.map(route => route.join(' '));
-    for (const expected of ['POST /auth/login', 'POST /auth/register', 'POST /auth/google', 'POST /auth/logout',
+    for (const expected of ['POST /auth/login', 'POST /auth/register', 'POST /auth/google', 'POST /auth/logout', 'POST /auth/account-type',
       `POST /games/${objectId}/log`, `PATCH /logs/${objectId}`, `DELETE /logs/${objectId}`, 'PATCH /me/wishlist-visibility',
       'DELETE /users/me', `POST /users/${objectId}/follow`, `DELETE /dev/reviews/${objectId}`,
       `POST /admin/developer-requests/${objectId}/approve`]) {

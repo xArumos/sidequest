@@ -2,6 +2,8 @@ const { Router } = require('express');
 const session = require('express-session');
 const { hashPassword, verifyPassword, validPassword } = require('./password');
 const { createRateLimiter } = require('./security');
+const { HttpError } = require('./http');
+const { accountTypeParam, roleOf } = require('./roles');
 const { COOKIE_NAME, sessionCookieOptions } = require('./session');
 
 const SESSION_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
@@ -18,6 +20,10 @@ function publicUser(user) {
     authMethod: user.googleId ? 'google' : 'password',
     // Only ever sent to the account holder: every response using publicUser is their own.
     admin: user.admin === true,
+    // Read from the database on every response, so a restored session reflects it (#117).
+    role: roleOf(user),
+    // True while a Google account created on its first sign-in may choose its account type (#118).
+    accountTypePending: user.accountTypePending === true,
   };
 }
 
@@ -73,10 +79,12 @@ function createAuthRouter({ frontendOrigin, sessionSecret, secureCookies, store,
         normalizedEmail.length > 254 || !/^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(normalizedEmail) || !validPassword(password)) {
       return res.status(400).json({ error: { code: 'INVALID_REGISTRATION', message: 'Use a username of 3-30 letters, numbers, or underscores, a valid email, and a password of 15-128 characters.' } });
     }
+    // No role means a regular account, so the original registration body still works.
+    const role = accountTypeParam(req.body, { required: false });
     let user;
     try {
       user = await users.create({ username: normalizedUsername, email: normalizedEmail,
-        displayName: normalizedUsername, passwordHash: await hashPassword(password) });
+        displayName: normalizedUsername, passwordHash: await hashPassword(password), role });
     } catch (error) {
       if (error.code === 11000) {
         return res.status(409).json({ error: { code: 'ACCOUNT_EXISTS', message: 'That username or email is already registered.' } });
@@ -129,7 +137,8 @@ function createAuthRouter({ frontendOrigin, sessionSecret, secureCookies, store,
         email: profile.email,
         avatarUrl: profile.picture || '',
       },
-      $setOnInsert: { displayName: profile.name || 'SideQuest player' },
+      // Only an account created by this sign-in may choose its account type (#118).
+      $setOnInsert: { displayName: profile.name || 'SideQuest player', role: 'regular', accountTypePending: true },
     }, { upsert: true, returnDocument: 'after', runValidators: true });
 
     // Rotate the session ID after authentication to prevent session fixation.
@@ -142,6 +151,20 @@ function createAuthRouter({ frontendOrigin, sessionSecret, secureCookies, store,
       await new Promise((resolve, reject) => req.session.destroy(error => error ? reject(error) : resolve()));
       res.clearCookie(COOKIE_NAME, cookieOptions);
       return res.status(401).json({ error: { code: 'UNAUTHENTICATED', message: 'Please sign in.' } });
+    }
+    return res.json({ user: publicUser(user) });
+  });
+
+  // First-sign-in account type choice for a new Google account (#118). The filter on
+  // accountTypePending makes the choice atomic: a repeat, a competing request, or an
+  // account that was never eligible matches nothing and gets 409.
+  router.post('/account-type', requireAuth, async (req, res) => {
+    const role = accountTypeParam(req.is('application/json') ? req.body : undefined, { required: true });
+    const user = await users.findOneAndUpdate({ _id: req.session.userId, accountTypePending: true }, {
+      $set: { role, accountTypePending: false },
+    }, { returnDocument: 'after', runValidators: true });
+    if (!user) {
+      throw new HttpError(409, 'ACCOUNT_TYPE_NOT_PENDING', 'This account has already chosen its account type or cannot choose one.');
     }
     return res.json({ user: publicUser(user) });
   });

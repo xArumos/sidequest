@@ -38,8 +38,9 @@ const COVER = 'https://images.igdb.com/igdb/image/upload/t_cover_big';
 // The demo data lives in seed-demo-data.json so this file holds only code:
 // - games: real games with their IGDB ids, cover ids, genres and platforms as the IGDB
 //   import stores them, and real Steam app IDs. `key` is how the other lists refer to them.
-// - users: one per privacy combination worth showing, plus an admin (alex) and an
-//   approved developer (devon). All are password accounts with DEMO_PASSWORD.
+// - users: one per privacy combination worth showing, plus an admin (alex) and two
+//   Game Developer accounts (role "developer", #117): devon, approved for Celeste, and
+//   sam, whose request waits in the admin queue. All are password accounts with DEMO_PASSWORD.
 // - reviews: [user, game, rating or null, status or null, review text or ''].
 // - removedReview: a spam review on Celeste that its approved developer removed.
 // - follows: [follower, followee]. Jordan (followers-only activity) is followed by alex
@@ -58,6 +59,14 @@ const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 
 const usernameOf = key => `${key}_demo`;
+
+// How the seed's summary describes each demo login.
+function loginRole(user) {
+  if (user.admin) return 'admin';
+  if (user.role !== 'developer') return 'player';
+  const request = DEVELOPER_REQUESTS.find(item => item.user === user.key);
+  return request ? `developer (${request.status}: ${request.game})` : 'developer';
+}
 
 function builtInGameDocs() {
   return BUILT_IN_GAMES.map(({ key, cover, releaseDate, ...fields }) => ({
@@ -190,7 +199,7 @@ async function seedDemo({ connection = Game.db, from, now = new Date(), log = ()
     },
     logins: DEMO_USERS.map(user => ({
       username: usernameOf(user.key), password: DEMO_PASSWORD, displayName: user.displayName,
-      role: user.admin ? 'admin' : user.key === 'devon' ? 'approved developer (Celeste)' : 'player',
+      role: loginRole(user),
       activityVisibility: user.activityVisibility, wishlistVisibility: user.wishlistVisibility,
     })),
   };

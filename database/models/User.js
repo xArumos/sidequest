@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 
 const VISIBILITIES = ['public', 'followers', 'private'];
+const ROLES = ['regular', 'developer'];
 
 const userSchema = new mongoose.Schema({
   googleId: { type: String },
@@ -18,6 +19,15 @@ const userSchema = new mongoose.Schema({
   activityVisibility: { type: String, enum: VISIBILITIES, default: 'public' },
   // Grants the admin pages and routes. Set only by server/scripts/set-admin.js, never by an API route.
   admin: { type: Boolean, default: false },
+  // The account type (#117). `developer` is self-declared with a certification at
+  // registration or first Google sign-in; it is not identity verification, and game
+  // access still needs an approved GameDeveloper request. Documents saved before roles
+  // existed have no value and read as `regular`; approved developers are never promoted
+  // automatically (see server/scripts/set-role.js).
+  role: { type: String, enum: ROLES, default: 'regular' },
+  // True only for a Google account created on its first sign-in until it chooses an
+  // account type (#118). Returning Google users and password accounts are never eligible.
+  accountTypePending: { type: Boolean, default: false },
   // Set only while the account is being deleted (database/accounts.js): the games whose
   // ratings must be recalculated, kept so a retried deletion still recalculates them.
   pendingRatingGames: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Game' }], default: undefined, select: false },
@@ -51,5 +61,6 @@ userSchema.pre('validate', function () {
 
 const User = mongoose.model('User', userSchema);
 User.VISIBILITIES = VISIBILITIES;
+User.ROLES = ROLES;
 
 module.exports = User;
