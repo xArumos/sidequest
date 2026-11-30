@@ -9,10 +9,6 @@ const { recalculateGameRating } = require('./ratings');
 // reviews, which deleteAccount handles itself because game ratings depend on them.
 // Each step deletes by user id, so running it again is safe.
 //
-// Extension point: add a step here for every new collection that stores per-user
-// data, for example the Steam library cache once PBI-25 lands:
-//   { name: 'steam library cache', run: user => SteamLibrary.deleteMany({ user }) },
-//
 // References that other accounts' records hold to this user are kept on purpose:
 // GameDeveloper.decidedBy (the admin who decided a request) and Review.removedBy
 // (the developer who removed a review) stay as audit history and may point to a
@@ -20,6 +16,8 @@ const { recalculateGameRating } = require('./ratings');
 const ACCOUNT_CLEANUP_STEPS = [
   { name: 'follows', run: user => Follow.deleteMany({ $or: [{ follower: user }, { followee: user }] }) },
   { name: 'developer mappings', run: user => GameDeveloper.deleteMany({ user }) },
+  { name: 'Steam library', run: user => mongoose.connection.collection('steamlibraries').deleteMany({ user }) },
+  { name: 'Steam achievements', run: user => mongoose.connection.collection('steamachievements').deleteMany({ user }) },
 ];
 
 // Deletes a user and everything they own, and recalculates the ratings of the games
