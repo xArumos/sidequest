@@ -78,6 +78,10 @@ async function startApi(routers, { writeRateLimit = false } = {}) {
     ]);
   }
 
+  // Sets a signed-in user's persistent account role (#117), as scripts/set-role.js does.
+  // Every account signs in as `regular`; developer routes need `developer`.
+  const setRole = (who, role) => User.updateOne({ _id: who.id }, { $set: { role } });
+
   // Clears everything except accounts and their sessions, and restores default
   // settings, so a suite can sign in once in before() (sign-in is rate limited).
   async function resetActivity() {
@@ -87,7 +91,7 @@ async function startApi(routers, { writeRateLimit = false } = {}) {
 
   // The database URI lets tests run the server scripts against the same database.
   return {
-    request, signIn, reset, resetActivity, stop, base, origin, mongoUri: mongod.getUri(), dbName: 'sidequest_api_test',
+    request, signIn, setRole, reset, resetActivity, stop, base, origin, mongoUri: mongod.getUri(), dbName: 'sidequest_api_test',
   };
 }
 

@@ -24,6 +24,7 @@ describe('developer review filters (TC-DEV-03)', () => {
     const [a, b, c] = games.map(game => game._id);
     dev = await api.signIn('dev');
     stranger = await api.signIn('stranger');
+    await Promise.all([api.setRole(dev, 'developer'), api.setRole(stranger, 'developer')]);
     await GameDeveloper.create([
       { user: dev.id, game: a, status: 'approved' },
       { user: dev.id, game: b, status: 'approved' },
