@@ -35,6 +35,9 @@ export function createApiMock() {
     user: vi.fn(async () => { throw Object.assign(new Error('User not found.'), { status: 404, code: 'USER_NOT_FOUND' }) }),
     userLogs: vi.fn(async () => emptyLogs),
     userWishlist: vi.fn(async () => emptyLogs),
+    chooseAccountType: vi.fn(async ({ role }) => ({
+      user: { id: 'user-1', displayName: 'Synthetic Player', email: 'player@example.test', role, accountTypePending: false },
+    })),
     myDeveloperRequest: vi.fn(async () => ({ request: null })),
     requestDeveloperAccess: vi.fn(async () => { throw new Error('Not mocked.') }),
     devGames: vi.fn(async () => ({ games: [] })),

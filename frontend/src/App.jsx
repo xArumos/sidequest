@@ -6,6 +6,7 @@ import GameCard from './components/GameCard'
 import ReviewForm from './components/ReviewForm'
 import SteamConnection from './components/SteamConnection'
 import GoogleSignIn from './components/GoogleSignIn'
+import AccountTypePrompt from './components/AccountTypePrompt'
 import { auth } from './services/auth'
 import { api } from './services/api'
 import { useApi } from './services/useApi'
@@ -863,6 +864,7 @@ function App() {
         </div>
       )}
       {actionError && <div className="card-panel" role="alert">{actionError} <button type="button" className="secondary-button" onClick={() => setActionError('')}>Dismiss</button></div>}
+      {userProfile?.accountTypePending === true && <AccountTypePrompt onChosen={setUserProfile} />}
       {checking ? <p role="status">Checking your session…</p> : <>
       <Routes>
         <Route path="/" element={<LandingPage isAuthenticated={isAuthenticated} wishlistProps={wishlistProps} />} />
