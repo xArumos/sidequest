@@ -14,25 +14,27 @@ export default function GameCard({ game, isWishlisted = false, onToggleWishlist,
         ? <img src={game.coverUrl} alt={title} className="game-cover" loading="lazy" onError={() => setFailedCover(game.coverUrl)} />
         : <div role="img" aria-label={`Artwork unavailable for ${title}`} className="game-cover cover-fallback">Artwork unavailable</div>}
       <div className="game-card-body">
-        {onToggleWishlist && (
-          <button
-            type="button"
-            disabled={busy}
-            aria-pressed={isWishlisted}
-            className={`mini-button game-card-wishlist ${isWishlisted ? 'active' : ''}`}
-            onClick={() => onToggleWishlist(game.id)}
-          >
-            {isWishlisted ? 'Wishlisted' : '+ Wishlist'}
-          </button>
-        )}
         <div>
           <p className="eyebrow">{genres}</p>
           <h3>{title}</h3>
         </div>
         <p className="star-row">{ratingLabel(game)}{year ? ` · ${year}` : ''}</p>
-        <Link to={`/games/${game.id}`} className="text-link">
-          View details
-        </Link>
+        <div className="game-card-actions">
+          <Link to={`/games/${game.id}`} className="text-link">
+            View details
+          </Link>
+          {onToggleWishlist && (
+            <button
+              type="button"
+              disabled={busy}
+              aria-pressed={isWishlisted}
+              className={`mini-button game-card-wishlist ${isWishlisted ? 'active' : ''}`}
+              onClick={() => onToggleWishlist(game.id)}
+            >
+              {isWishlisted ? 'Wishlisted' : '+ Wishlist'}
+            </button>
+          )}
+        </div>
       </div>
     </article>
   )

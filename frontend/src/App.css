@@ -258,8 +258,16 @@
   gap: 0.7rem;
 }
 
+.game-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: auto;
+}
+
 .game-card-wishlist {
-  align-self: flex-end;
+  flex: none;
   white-space: nowrap;
 }
 
