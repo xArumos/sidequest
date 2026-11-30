@@ -7,6 +7,8 @@ const { createGamesRouter } = require('./games');
 const { createLogsRouter } = require('./logs');
 const { createUsersRouter } = require('./users');
 const { createSteamRouter } = require('./steam');
+const { createSteamLibraryRouter } = require('./steamLibrary');
+const { createSteamApi } = require('./steamApi');
 const { createGoogleVerifier } = require('./google');
 const { MongoStore } = require('connect-mongo');
 const { assertUserIndexes } = require('./user-indexes');
@@ -40,7 +42,14 @@ async function main() {
     sessionMiddleware,
     routers: {
       '/games': createGamesRouter({ rankingMinCount: config.rankingMinCount }),
-      '/steam': createSteamRouter({ requireAuth: requireUser, frontendOrigin: config.frontendOrigin }),
+      '/steam': [
+        createSteamRouter({ requireAuth: requireUser, frontendOrigin: config.frontendOrigin }),
+        createSteamLibraryRouter({
+          requireAuth: requireUser,
+          steamConfig: config.steam,
+          steamApi: config.steam.enabled ? createSteamApi({ apiKey: config.steam.apiKey }) : null,
+        }),
+      ],
       // These span /games/:id/log, /logs, /me, and /users, so they mount at /api itself.
       '': [createLogsRouter({ requireAuth: requireUser }), createUsersRouter({ requireAuth: requireUser })],
     },

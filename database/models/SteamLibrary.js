@@ -13,6 +13,8 @@ const steamLibrarySchema = new mongoose.Schema({
   name: { type: String, default: '', trim: true },
   playtimeMinutes: { type: Number, min: 0, default: 0 },
   lastPlayedAt: Date,
+  // Steam's icon for the app, or '' when Steam has none.
+  iconUrl: { type: String, default: '', trim: true },
   // The matching catalog game, set by the Steam-to-catalog matcher (PBI-25); null until matched.
   gameId: {
     type: mongoose.Schema.Types.ObjectId,
