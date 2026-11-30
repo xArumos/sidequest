@@ -12,7 +12,7 @@ export const games = [celeste, hades]
 
 export const viewer = {
   id: 'synthetic-browser-user', displayName: 'Synthetic Browser Player', email: 'browser@example.test',
-  username: 'synthetic_player', avatarUrl: '', bio: 'Plays synthetic games.', authMethod: 'password', admin: true,
+  username: 'synthetic_player', avatarUrl: '', bio: 'Plays synthetic games.', authMethod: 'password', admin: true, role: 'developer',
 }
 const other = { id: 'synthetic-other-user', displayName: 'Other Synthetic Player', username: null, avatarUrl: '' }
 const otherProfile = { ...other, bio: 'Also synthetic.', wishlistVisibility: 'public', activityVisibility: 'public',

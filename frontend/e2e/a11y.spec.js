@@ -71,6 +71,6 @@ test('[TC-A11Y-AXE] open dialogs and inline forms have no serious or critical vi
 
   await page.goto('/dev')
   await page.getByRole('button', { name: /^Remove review by/ }).click()
-  await expect(page.getByRole('textbox', { name: 'Reason for removal' })).toBeVisible()
+  await expect(page.getByRole('combobox', { name: 'Reason for removal' })).toBeVisible()
   await scan(page, testInfo)
 })

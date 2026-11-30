@@ -981,3 +981,30 @@ button:disabled { cursor: not-allowed; opacity: .65; transform: none; }
 }
 
 .ranking-cover.cover-fallback { padding: .25rem; font-size: .75rem; text-align: center; overflow-wrap: anywhere; }
+
+.stack-form .account-type-fields {
+  gap: .65rem;
+}
+
+.account-type-fields legend {
+  margin-bottom: .5rem;
+}
+
+.stack-form .account-type-fields label {
+  flex-direction: row;
+  align-items: baseline;
+  gap: .5rem;
+}
+
+.confirmation-dialog {
+  width: min(32rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  overflow: auto;
+  color: inherit;
+  background: #121929;
+  overflow-wrap: anywhere;
+}
+
+.confirmation-dialog::backdrop {
+  background: rgb(5 8 15 / 75%);
+}

@@ -13,6 +13,7 @@ import SteamPage from './pages/SteamPage'
 import { useUserAchievements } from './services/useUserAchievements'
 import { useSteamLinked } from './services/useSteamLinked'
 import GoogleSignIn from './components/GoogleSignIn'
+import AccountTypeFields from './components/AccountTypeFields'
 import AccountTypePrompt from './components/AccountTypePrompt'
 import { auth } from './services/auth'
 import { api } from './services/api'
@@ -22,7 +23,7 @@ import Pager from './components/Pager'
 import DeleteAccountSection from './components/DeleteAccount'
 import FollowSummary from './components/FollowSummary'
 import FollowListPage from './pages/FollowListPage'
-import { AdminPage, DeveloperAccess, DeveloperPage } from './pages/DeveloperPages'
+import { ActionStatus, AdminPage, DeveloperAccess, DeveloperDashboard, DeveloperModeration, DeveloperPage } from './pages/DeveloperPages'
 import { formatDate, ratingLabel, stars } from './utils/games'
 
 const SORTS = [
@@ -233,6 +234,7 @@ function LandingPage({ isAuthenticated, wishlistProps }) {
 
 function LoginPage({ isAuthenticated, onLogin, onPasswordLogin, onRegister, busy, registering = false }) {
   const [error, setError] = useState('')
+  const [developer, setDeveloper] = useState(false)
   const googleConfigured = Boolean(import.meta.env.VITE_GOOGLE_CLIENT_ID || import.meta.env.SIDEQUEST_GOOGLE_CLIENT_ID)
   if (isAuthenticated) return <Navigate to="/profile" replace />
   async function signIn(credential) {
@@ -260,7 +262,16 @@ function LoginPage({ isAuthenticated, onLogin, onPasswordLogin, onRegister, busy
       setError('Enter your username or email and password.'); return
     }
     try {
-      if (registering) await onRegister({ username: data.username.trim(), email: data.email.trim(), password: data.password })
+      if (registering) {
+        if (developer && !data.developerCertification) {
+          setError('Confirm the developer certification to continue.')
+          return
+        }
+        await onRegister({
+          username: data.username.trim(), email: data.email.trim(), password: data.password,
+          ...(developer && { role: 'developer', developerCertification: true }),
+        })
+      }
       else await onPasswordLogin({ identifier: data.identifier.trim(), password: data.password })
     } catch (error) { setError(error.message) }
   }
@@ -281,6 +292,7 @@ function LoginPage({ isAuthenticated, onLogin, onPasswordLogin, onRegister, busy
           <label>Confirm password<input name="confirmPassword" type="password" autoComplete="new-password" required /></label>
           <p id="password-help" className="subtle-text">Password must contain at least 15 characters.</p>
         </>}
+        {registering && <AccountTypeFields developer={developer} onChange={value => { setDeveloper(value); setError('') }} />}
         <button className="primary-button" type="submit">{busy ? 'Please wait…' : registering ? 'Create account' : 'Log in'}</button>
       </fieldset>
     </form>
@@ -363,9 +375,14 @@ function GameDiscoveryPage({ wishlistProps }) {
   )
 }
 
-function GameDetailsPage({ isAuthenticated, userId, library, onError }) {
+function GameDetailsPage(props) {
   const { gameId } = useParams()
+  return <GameDetails key={gameId} gameId={gameId} {...props} />
+}
+
+function GameDetails({ gameId, isAuthenticated, userId, developerGames, library, onError }) {
   const [reviewPage, setReviewPage] = useState(1)
+  const [moderationResult, setModerationResult] = useState(null)
   const game = useApi(signal => api.game(gameId, signal), [gameId])
   const reviews = useApi(signal => api.reviews(gameId, { page: reviewPage, limit: 10 }, signal), [gameId, reviewPage])
   const mine = useApi(signal => (isAuthenticated ? api.myLog(gameId, signal) : Promise.resolve({ log: null })),
@@ -378,6 +395,8 @@ function GameDetailsPage({ isAuthenticated, userId, library, onError }) {
   if (!game.data) return <section className="content-section"><LoadState loading={game.loading} error={game.error} onRetry={game.reload} /></section>
 
   const details = game.data.game
+  const canModerate = !developerGames?.loading && developerGames?.data?.games.some(item => item.id === gameId) === true
+  const refreshReviews = () => { game.reload(); reviews.reload(); mine.reload() }
   const status = library.statuses[gameId]
   const myLog = mine.data?.log
   const busy = Boolean(library.pending[gameId])
@@ -424,7 +443,7 @@ function GameDetailsPage({ isAuthenticated, userId, library, onError }) {
               </label>
             </div>
           ) : <p className="subtle-text"><Link to="/login">Log in</Link> to rate this game or add it to your lists.</p>}
-          {isAuthenticated && <DeveloperAccess gameId={gameId} />}
+          {developerGames && <DeveloperAccess gameId={gameId} title={details.title} onClaim={developerGames.reload} />}
         </div>
       </div>
 
@@ -460,6 +479,7 @@ function GameDetailsPage({ isAuthenticated, userId, library, onError }) {
 
       <div className="card-panel">
         <h2>Recent reviews</h2>
+        <ActionStatus message={moderationResult} />
         <LoadState loading={reviews.loading && !reviews.data} error={reviews.error} onRetry={reviews.reload}>
           <div className="review-list">
             {reviews.data?.reviews.length ? (
@@ -473,6 +493,10 @@ function GameDetailsPage({ isAuthenticated, userId, library, onError }) {
                     <span className="review-title">{formatDate(review.createdAt)}</span>
                   </div>
                   {review.text && <p>{review.text}</p>}
+                  {canModerate && <DeveloperModeration review={review} onRemoved={() => {
+                    setModerationResult({ text: 'Review removed.' })
+                    refreshReviews()
+                  }} />}
                 </article>
               ))
             ) : (
@@ -568,7 +592,7 @@ function HistoryList({ userId, logs, emptyText, showRemovalNotes = false }) {
   </div>
 }
 
-function ProfilePage({ user, library }) {
+function ProfilePage({ user, library, developerGames }) {
   const profile = useApi(signal => api.myProfile(signal), [user.id])
   const person = profile.data?.user.id === user.id ? profile.data.user : user
   const history = useApi(signal => api.myLogs({ limit: 50 }, signal), [library.version])
@@ -585,6 +609,7 @@ function ProfilePage({ user, library }) {
       <Link to="/profile/edit" className="secondary-button">Edit profile</Link>
     </div>
     <div className="list-grid">
+      {developerGames && <DeveloperDashboard games={developerGames} />}
       <div className="card-panel"><h2>Your library</h2>
         <p><Link to="/wishlist">Wishlist</Link>: {counts.wishlist ?? 0} · <Link to="/backlog">Backlog</Link>: {counts.backlog ?? 0}</p>
         <p>Playing: {counts.playing ?? 0} · Played: {counts.played ?? 0}</p>
@@ -803,12 +828,17 @@ function App() {
   const loginInFlight = useRef(false)
   const isAuthenticated = Boolean(userProfile)
   const accountId = userProfile?.id
+  const hasDeveloperRole = userProfile?.role === 'developer'
   const developerGames = useApi(async signal => {
-    if (!accountId) return null
-    const { games } = await api.devGames(signal)
-    return { accountId, games }
-  }, [accountId])
-  const isDeveloper = developerGames.data?.accountId === accountId && Boolean(developerGames.data?.games?.length)
+    if (!hasDeveloperRole || !accountId) return null
+    const result = await api.devGames(signal)
+    if (!Array.isArray(result?.games)) throw new Error('SideQuest returned an invalid claimed-games response.')
+    return { accountId, games: result.games }
+  }, [accountId, hasDeveloperRole])
+  const activeDeveloperGames = hasDeveloperRole ? { ...developerGames,
+    data: developerGames.data?.accountId === accountId ? developerGames.data : null,
+  } : null
+  const isDeveloper = Boolean(activeDeveloperGames?.data?.games.length)
   const library = useLibrary(isAuthenticated)
   const steamLinked = useSteamLinked(isAuthenticated)
   const [actionError, setActionError] = useState('')
@@ -890,7 +920,7 @@ function App() {
         <Route path="/games" element={<GameDiscoveryPage wishlistProps={wishlistProps} />} />
         <Route
           path="/games/:gameId"
-          element={<GameDetailsPage isAuthenticated={isAuthenticated} userId={userProfile?.id} library={library} onError={setActionError} />}
+          element={<GameDetailsPage key={accountId} developerGames={activeDeveloperGames} isAuthenticated={isAuthenticated} userId={userProfile?.id} library={library} onError={setActionError} />}
         />
         <Route path="/rankings" element={<RankingsPage wishlistProps={wishlistProps} />} />
         <Route path="/users/:userId" element={<UserProfilePage isAuthenticated={isAuthenticated} viewerId={accountId} />} />
@@ -900,7 +930,7 @@ function App() {
           path="/profile"
           element={
             <ProtectedRoute isAuthenticated={isAuthenticated}>
-              <ProfilePage user={userProfile} library={library} />
+              <ProfilePage user={userProfile} library={library} developerGames={activeDeveloperGames} />
             </ProtectedRoute>
           }
         />
@@ -931,7 +961,7 @@ function App() {
           }
         />
         <Route path="/steam" element={<ProtectedRoute isAuthenticated={isAuthenticated}><SteamPage library={library} onError={setActionError} /></ProtectedRoute>} />
-        <Route path="/dev" element={<ProtectedRoute isAuthenticated={isAuthenticated}><DeveloperPage games={developerGames} /></ProtectedRoute>} />
+        <Route path="/dev" element={<ProtectedRoute isAuthenticated={isAuthenticated}>{activeDeveloperGames ? <DeveloperPage key={accountId} games={activeDeveloperGames} /> : <NotFoundPage />}</ProtectedRoute>} />
         <Route path="/admin" element={<ProtectedRoute isAuthenticated={isAuthenticated}>{userProfile?.admin ? <AdminPage /> : <NotFoundPage />}</ProtectedRoute>} />
         <Route path="*" element={<NotFoundPage />} />
       </Routes>

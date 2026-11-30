@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
+import ConfirmationDialog from '../components/ConfirmationDialog'
+import { DEVELOPER_DISCLAIMER } from '../components/AccountTypeFields'
 import LoadState from '../components/LoadState'
 import Pager from '../components/Pager'
 import { api } from '../services/api'
@@ -14,7 +16,7 @@ const RATINGS = [1, 2, 3, 4, 5]
 // A polite status message that takes focus whenever a new one appears, so keyboard
 // and screen reader users are not dropped to the page body when the control they
 // used disappears. `message` is { text } so repeating the same text still refocuses.
-function ActionStatus({ message }) {
+export function ActionStatus({ message }) {
   const ref = useRef(null)
   useEffect(() => { if (message) ref.current?.focus() }, [message])
   return <div ref={ref} role="status" tabIndex={-1} className="action-status">{message && <p>{message.text}</p>}</div>
@@ -35,33 +37,27 @@ function Reviewer({ user }) {
 }
 
 // On a game page: request developer access, or show the request's state (PBI-32).
-export function DeveloperAccess({ gameId }) {
+export function DeveloperAccess({ gameId, title, onClaim }) {
   const mine = useApi(signal => api.myDeveloperRequest(gameId, signal), [gameId])
   const [open, setOpen] = useState(false)
   const [justification, setJustification] = useState('')
+  const [request, setRequest] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const field = useRef(null)
   const errorId = useId()
   const [opener, returnFocus] = useReturnFocus()
-  if (!mine.data) return null
-  const request = mine.data.request
+  const current = request ?? mine.data?.request
 
-  if (request?.status === 'approved') {
-    return <p className="developer-access"><Link className="text-link" to={`/dev?gameId=${encodeURIComponent(gameId)}`}>Open developer reviews</Link></p>
-  }
-  if (request?.status === 'pending') {
-    return <p className="developer-access subtle-text" role="status">Developer access requested on {formatDate(request.requestedAt)}. Waiting for approval.</p>
-  }
-  if (request?.status === 'rejected') {
-    return <p className="developer-access subtle-text">Your developer access request was not approved.</p>
-  }
-  if (!open) {
-    return <p className="developer-access"><button ref={opener} type="button" className="link-button" onClick={() => setOpen(true)}>Request developer access</button></p>
+  function cancel() {
+    returnFocus()
+    setOpen(false)
+    setError('')
   }
 
   async function submit(event) {
     event.preventDefault()
+    if (busy) return
     setError('')
     if (!justification.trim()) {
       setError('Tell us how you worked on this game.')
@@ -70,31 +66,58 @@ export function DeveloperAccess({ gameId }) {
     }
     setBusy(true)
     try {
-      await api.requestDeveloperAccess(gameId, justification.trim())
+      const result = await api.requestDeveloperAccess(gameId, justification.trim())
+      if (!['pending', 'approved', 'rejected'].includes(result?.request?.status)) {
+        throw new Error('SideQuest could not confirm this game claim. Check the claim status before trying again.')
+      }
+      setRequest(result.request)
+      setOpen(false)
       mine.reload()
+      onClaim()
     } catch (error) {
       setError(error.message)
-      if (error.status === 409) mine.reload()
+      if (error.status === 409) { setOpen(false); mine.reload(); onClaim() }
     } finally { setBusy(false) }
   }
-  return <form className="stack-form developer-access" onSubmit={submit} noValidate>
-    <fieldset disabled={busy}>
-      <label>How did you work on this game?
-        <textarea ref={field} autoFocus rows={3} maxLength={MAX_TEXT} value={justification}
-          aria-invalid={error ? true : undefined} aria-describedby={error ? errorId : undefined}
-          onChange={event => { setJustification(event.target.value); setError('') }} />
-      </label>
-      <p className="subtle-text">{justification.length}/{MAX_TEXT} characters. An admin reviews every request.</p>
-      <div className="inline-actions">
-        <button className="primary-button" type="submit">{busy ? 'Sending…' : 'Send request'}</button>
-        <button className="secondary-button" type="button" onClick={() => { returnFocus(); setOpen(false); setError('') }}>Cancel</button>
-      </div>
-    </fieldset>
-    {error && <p id={errorId} role="alert">{error}</p>}
-  </form>
+
+  return <div className="developer-access">
+    {!open && error && <p role="alert">{error}</p>}
+    <LoadState loading={mine.loading && !mine.data && !request} error={mine.error} onRetry={mine.reload}>
+      {current?.status === 'approved' && <p role="status">Game claim approved. <Link className="text-link" to={`/dev?gameId=${encodeURIComponent(gameId)}`}>Open developer reviews</Link></p>}
+      {current?.status === 'pending' && <p role="status">Developer access requested on {formatDate(current.requestedAt)}. Waiting for approval.</p>}
+      {current?.status === 'rejected' && <p>Your developer access request was not approved.</p>}
+      {mine.data && !current && !open && !mine.loading && <button ref={opener} type="button" className="secondary-button" onClick={() => { setError(''); setOpen(true) }}>Claim This Game</button>}
+    </LoadState>
+    {open && <ConfirmationDialog title={`Claim ${title}`} busy={busy} initialFocus={field} onCancel={cancel}>
+      <p>Confirm that you represent this game. An admin reviews each claim before granting moderation access.</p>
+      <form className="stack-form" onSubmit={submit} noValidate>
+        <fieldset disabled={busy}>
+          <label>How did you work on this game?
+            <textarea ref={field} rows={3} required maxLength={MAX_TEXT} value={justification}
+              aria-invalid={error ? true : undefined} aria-describedby={error ? errorId : undefined}
+              onChange={event => { setJustification(event.target.value); setError('') }} />
+          </label>
+          <p className="subtle-text">{justification.length}/{MAX_TEXT} characters.</p>
+          <div className="inline-actions">
+            <button className="primary-button" type="submit">{busy ? 'Sending…' : 'Send request'}</button>
+            <button className="secondary-button" type="button" onClick={cancel}>Cancel</button>
+          </div>
+        </fieldset>
+        {error && <p id={errorId} role="alert">{error}</p>}
+      </form>
+    </ConfirmationDialog>}
+  </div>
 }
 
-function DeveloperReview({ review, onRemoved }) {
+const REMOVAL_REASONS = [
+  'Harassment or abusive language',
+  'Hate speech',
+  'Spam or advertising',
+  'Inappropriate content',
+  'Other terms-of-service violation',
+]
+
+export function DeveloperModeration({ review, onRemoved }) {
   const [removing, setRemoving] = useState(false)
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
@@ -103,20 +126,60 @@ function DeveloperReview({ review, onRemoved }) {
   const errorId = useId()
   const [opener, returnFocus] = useReturnFocus()
   const author = review.user?.displayName ?? 'a former player'
+
+  function cancel() {
+    returnFocus()
+    setRemoving(false)
+    setReason('')
+    setError('')
+  }
+
   async function remove(event) {
     event.preventDefault()
+    if (busy) return
     setError('')
-    if (!reason.trim()) {
+    if (!REMOVAL_REASONS.includes(reason)) {
       setError('Give a reason for removing this review.')
       field.current?.focus()
       return
     }
     setBusy(true)
     try {
-      await api.removeReview(review.id, reason.trim())
+      const result = await api.removeReview(review.id, reason)
+      if (result?.review?.id !== review.id) throw new Error('SideQuest could not confirm review removal.')
+      setRemoving(false)
+      setReason('')
       onRemoved()
-    } catch (error) { setError(error.message); setBusy(false) }
+    } catch (error) { setError(error.message) }
+    finally { setBusy(false) }
   }
+
+  return removing ? <ConfirmationDialog title={`Remove review by ${author}`} busy={busy} initialFocus={field} onCancel={cancel}>
+    {review.rating != null && <p>Rating {review.rating} out of 5</p>}
+    {review.text && <p>{review.text}</p>}
+    <p className="subtle-text">The review is hidden from everyone else and no longer counts toward the rating. Its author still sees it with this reason.</p>
+    <p className="subtle-text">Review the <Link className="text-link" to="/community-guidelines" target="_blank" rel="noopener noreferrer">Community Guidelines (opens in a new tab)</Link> before removing this review.</p>
+    <form className="stack-form" onSubmit={remove} noValidate>
+      <fieldset disabled={busy}>
+        <label>Reason for removal
+          <select ref={field} required value={reason} aria-invalid={error ? true : undefined}
+            aria-describedby={error ? errorId : undefined} onChange={event => { setReason(event.target.value); setError('') }}>
+            <option value="">Select a reason</option>
+            {REMOVAL_REASONS.map(option => <option key={option}>{option}</option>)}
+          </select>
+        </label>
+        <div className="inline-actions">
+          <button className="danger-button" type="submit">{busy ? 'Removing…' : 'Remove review'}</button>
+          <button className="secondary-button" type="button" onClick={cancel}>Cancel</button>
+        </div>
+      </fieldset>
+      {error && <p id={errorId} role="alert">{error}</p>}
+    </form>
+  </ConfirmationDialog> : <button ref={opener} type="button" className="secondary-button"
+    aria-label={`Remove review by ${author}`} onClick={() => setRemoving(true)}>Remove Review</button>
+}
+
+function DeveloperReview({ review, canModerate, onRemoved }) {
   return <article className="review-item">
     <div className="review-header">
       <div>
@@ -126,26 +189,25 @@ function DeveloperReview({ review, onRemoved }) {
       <span className="review-title">{[review.game?.title, formatDate(review.createdAt)].filter(Boolean).join(' · ')}</span>
     </div>
     {review.text && <p>{review.text}</p>}
-    {removing ? (
-      <form className="stack-form" onSubmit={remove} noValidate>
-        <fieldset disabled={busy}>
-          <label>Reason for removal
-            <textarea ref={field} autoFocus rows={2} maxLength={MAX_TEXT} value={reason}
-              aria-invalid={error ? true : undefined} aria-describedby={error ? errorId : undefined}
-              onChange={event => { setReason(event.target.value); setError('') }} />
-          </label>
-          <p className="subtle-text">The review is hidden from everyone else and no longer counts toward the rating. Its author still sees it with this reason.</p>
-          <div className="inline-actions">
-            <button className="danger-button" type="submit">{busy ? 'Removing…' : 'Remove review'}</button>
-            <button className="secondary-button" type="button" onClick={() => { returnFocus(); setRemoving(false); setError('') }}>Cancel</button>
-          </div>
-        </fieldset>
-        {error && <p id={errorId} role="alert">{error}</p>}
-      </form>
-    ) : (
-      <button ref={opener} type="button" className="secondary-button" aria-label={`Remove review by ${author}`} onClick={() => setRemoving(true)}>Remove</button>
-    )}
+    {canModerate && <DeveloperModeration review={review} onRemoved={onRemoved} />}
   </article>
+}
+
+export function DeveloperDashboard({ games }) {
+  return <section className="card-panel" aria-labelledby="developer-dashboard">
+    <h2 id="developer-dashboard">Developer Dashboard</h2>
+    <p>Game Developer</p>
+    <p className="subtle-text">{DEVELOPER_DISCLAIMER}</p>
+    <h3>Claimed games</h3>
+    <LoadState loading={games.loading && !games.data} error={games.error} onRetry={games.reload}>
+      {games.data?.games.length ? <ul>
+        {games.data.games.map(game => <li key={game.id}>
+          <Link to={`/games/${encodeURIComponent(game.id)}`}>{game.title}</Link>{' · '}
+          <Link to={`/dev?gameId=${encodeURIComponent(game.id)}`} aria-label={`Moderate reviews for ${game.title}`}>Moderate reviews</Link>
+        </li>)}
+      </ul> : <p>No approved game claims yet. <Link to="/games">Browse games</Link></p>}
+    </LoadState>
+  </section>
 }
 
 // Filter defaults. Only values that differ from these are written to the URL.
@@ -193,8 +255,10 @@ export function DeveloperPage({ games }) {
   const problem = filters.minRating && filters.maxRating && Number(filters.minRating) > Number(filters.maxRating)
     ? 'The minimum rating must not be above the maximum.'
     : filters.from && filters.to && filters.from > filters.to ? 'The start date must not be after the end date.' : ''
-  const reviews = useApi(signal => (problem ? Promise.resolve(null) : api.devReviews({ ...filters, page, limit: 20 }, signal)),
-    [key, problem])
+  const myGames = games.data?.games ?? []
+  const hasAccess = myGames.length > 0 && (!filters.gameId || myGames.some(game => game.id === filters.gameId))
+  const reviews = useApi(signal => (problem || !hasAccess ? Promise.resolve(null) : api.devReviews({ ...filters, page, limit: 20 }, signal)),
+    [key, problem, hasAccess])
   // Any new query makes an earlier success message stale. Edits replace the history
   // entry instead of adding one per change.
   const query = (nextFilters, nextPage = 1) => {
@@ -206,7 +270,6 @@ export function DeveloperPage({ games }) {
   // The clear buttons disappear once nothing is filtered, so focus moves to the first filter.
   const firstFilter = useRef(null)
   const clear = () => { query(NO_FILTERS); firstFilter.current?.focus() }
-  const myGames = games.data?.games ?? []
 
   function onRemoved() {
     setSuccess({ text: 'Review removed.' })
@@ -222,7 +285,7 @@ export function DeveloperPage({ games }) {
       {myGames.length === 0 ? (
         <div className="empty-state card-panel">
           <h3>No developer access yet</h3>
-          <p>Open one of your games and choose &ldquo;Request developer access&rdquo;. <Link to="/games">Browse games</Link></p>
+          <p>Open one of your games and choose &ldquo;Claim This Game&rdquo;. <Link to="/games">Browse games</Link></p>
         </div>
       ) : <>
         <div className="filter-panel developer-filters">
@@ -258,12 +321,12 @@ export function DeveloperPage({ games }) {
           {reviews.data && <p role="status" className="subtle-text">{reviews.data.total} {reviews.data.total === 1 ? 'review' : 'reviews'} found</p>}
         </div>
         <ActionStatus message={success} />
-        {problem ? <p role="alert">{problem}</p> : (
+        {problem || !hasAccess ? <p role="alert">{problem || 'You do not have access to review moderation for this game.'}</p> : (
           <div className="card-panel">
             <LoadState loading={reviews.loading && !reviews.data} error={reviews.error} onRetry={reviews.reload}>
               <div className="review-list">
                 {reviews.data?.reviews.length
-                  ? reviews.data.reviews.map(review => <DeveloperReview key={review.id} review={review} onRemoved={onRemoved} />)
+                  ? reviews.data.reviews.map(review => <DeveloperReview key={review.id} review={review} canModerate={myGames.some(game => game.id === review.game?.id)} onRemoved={onRemoved} />)
                   : <div className="empty-state">
                     <p className="subtle-text">No reviews match these filters.</p>
                     {filtered && <button type="button" className="link-button" onClick={clear}>Clear all filters</button>}
