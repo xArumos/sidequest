@@ -235,11 +235,14 @@ test('catalog covers retain portrait proportions and the import total is indepen
   await page.getByRole('link', { name: 'Discover games' }).click()
   for (const game of games) {
     const card = page.getByRole('article').filter({ has: page.getByRole('heading', { name: game.title, exact: true }) })
-    await card.scrollIntoViewIfNeeded()
     const cover = card.getByRole('img', { name: game.title, exact: true })
     await expect(cover).toHaveAttribute('src', game.coverUrl)
     await expect(cover).toHaveCSS('object-fit', 'cover')
-    await expect.poll(() => cover.evaluate(image => image.naturalWidth)).toBe(264)
+    await expect.poll(() => cover.evaluateAll(([image]) => {
+      if (!image) return 0
+      image.loading = 'eager'
+      return image.naturalWidth
+    })).toBe(264)
     const { width, height } = await cover.boundingBox()
     expect(width / height).toBeCloseTo(0.75, 2)
     const cardBox = await card.boundingBox()
