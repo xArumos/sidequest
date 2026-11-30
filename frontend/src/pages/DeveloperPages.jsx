@@ -203,7 +203,9 @@ export function DeveloperPage({ games }) {
   }
   const change = name => event => query({ ...filters, [name]: event.target.value })
   const filtered = FILTER_KEYS.some(name => filters[name] !== NO_FILTERS[name])
-  const clear = () => query(NO_FILTERS)
+  // The clear buttons disappear once nothing is filtered, so focus moves to the first filter.
+  const firstFilter = useRef(null)
+  const clear = () => { query(NO_FILTERS); firstFilter.current?.focus() }
   const myGames = games.data?.games ?? []
 
   function onRemoved() {
@@ -225,7 +227,7 @@ export function DeveloperPage({ games }) {
       ) : <>
         <div className="filter-panel developer-filters">
           <div className="developer-filter-selects">
-            <select aria-label="Game" value={filters.gameId} onChange={change('gameId')}>
+            <select ref={firstFilter} aria-label="Game" value={filters.gameId} onChange={change('gameId')}>
               <option value="">All my games</option>
               {myGames.map(game => <option key={game.id} value={game.id}>{game.title}</option>)}
             </select>

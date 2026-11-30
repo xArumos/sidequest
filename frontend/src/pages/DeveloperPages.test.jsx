@@ -168,6 +168,8 @@ describe('developer reviews page (TC-DEV-02, TC-DEV-03)', () => {
     expect(await screen.findByText('No reviews match these filters.')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Clear all filters' }))
     await waitFor(() => expect(location().search).toBe(''))
+    // The button is gone, so focus moves to the first filter instead of the page body.
+    expect(screen.getByRole('combobox', { name: 'Game' })).toHaveFocus()
     expect(lastCall(api.devReviews)).toMatchObject({ minRating: '', hasText: '' })
     expect(screen.queryByRole('button', { name: /clear (all )?filters/i })).not.toBeInTheDocument()
     expect(screen.getByText('No reviews match these filters.')).toBeInTheDocument()
