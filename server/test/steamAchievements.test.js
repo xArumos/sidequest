@@ -3,7 +3,7 @@ const { after, before, beforeEach, test } = require('node:test');
 const User = require('sidequest-database/models/User');
 const SteamLibrary = require('sidequest-database/models/SteamLibrary');
 const SteamAchievements = require('sidequest-database/models/SteamAchievements');
-const { ACHIEVEMENTS_TTL_MS, SCHEMA_TTL_MS } = require('../src/steamLibrary');
+const { ACHIEVEMENTS_TTL_MS, SCHEMA_TTL_MS, SCHEMA_RETRY_MS } = require('../src/steamLibrary');
 const { SteamApiError } = require('../src/steamApi');
 const { startSteamApi, ALICE_STEAM, BOB_STEAM } = require('./helpers/steam');
 
@@ -179,6 +179,21 @@ test('a failed schema request is not cached', async () => {
   schema = { appId, gameName: 'Hades', achievements: [] };
   await achievements(bob.cookie);
   assert.equal(schemaCalls(), 2);
+});
+
+test('an expired schema that fails to refresh is kept and retried after a delay', async () => {
+  await achievements();
+  advance(SCHEMA_TTL_MS);
+  schema = () => { throw new SteamApiError('STEAM_UNAVAILABLE', 'Steam timed out.'); };
+  const result = await achievements(bob.cookie);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.achievements[0].name, 'Is There No Escape?', 'the old schema is still served');
+  assert.equal(schemaCalls(), 2);
+  await achievements(); // alice's progress has expired too, so this reads the schema again
+  assert.equal(schemaCalls(), 2, 'no retry before the delay');
+  advance(SCHEMA_RETRY_MS);
+  await achievements();
+  assert.equal(schemaCalls(), 3);
 });
 
 test('outages serve expired cached progress marked stale', async () => {

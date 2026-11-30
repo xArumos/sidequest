@@ -17,6 +17,9 @@ const SCHEMA_TTL_MS = 24 * 60 * 60 * 1000;
 // Achievement schemas are the same for every user, so they are cached in memory
 // per app ID. The cache is bounded; the oldest entry goes first.
 const SCHEMA_CACHE_MAX = 500;
+// When an expired schema can't be refreshed, the old one is kept and retried
+// after this delay rather than on every request, so an outage doesn't spend quota.
+const SCHEMA_RETRY_MS = 5 * 60 * 1000;
 const APP_ID = /^\d{1,10}$/;
 
 const SORTS = {
@@ -119,7 +122,11 @@ function createSteamLibraryRouter({
       achievements = (await steamApi.getSchemaForGame(appId)).achievements;
     } catch (error) {
       if (!(error instanceof SteamApiError)) throw error;
-      if (error.code !== 'STEAM_NO_DATA') return hit ? hit.achievements : null;
+      if (error.code !== 'STEAM_NO_DATA') {
+        if (!hit) return null;
+        hit.expiresAt = now().getTime() + SCHEMA_RETRY_MS;
+        return hit.achievements;
+      }
     }
     schemas.delete(appId);
     schemas.set(appId, { achievements, expiresAt: now().getTime() + schemaTtlMs });
@@ -327,4 +334,4 @@ function createSteamLibraryRouter({
   return router;
 }
 
-module.exports = { createSteamLibraryRouter, SYNC_COOLDOWN_MS, ACHIEVEMENTS_TTL_MS, SCHEMA_TTL_MS };
+module.exports = { createSteamLibraryRouter, SYNC_COOLDOWN_MS, ACHIEVEMENTS_TTL_MS, SCHEMA_TTL_MS, SCHEMA_RETRY_MS };
