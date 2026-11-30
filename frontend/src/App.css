@@ -258,11 +258,9 @@
   gap: 0.7rem;
 }
 
-.game-card-header {
-  display: flex;
-  justify-content: space-between;
-  gap: 1rem;
-  align-items: flex-start;
+.game-card-wishlist {
+  align-self: flex-end;
+  white-space: nowrap;
 }
 
 .eye-brow,
@@ -367,8 +365,6 @@ button:hover {
 }
 
 .stack-form label,
-.filter-panel input,
-.filter-panel select,
 .form-panel input,
 .form-panel textarea,
 .form-panel select {
@@ -396,9 +392,22 @@ button:hover {
 
 .filter-panel {
   display: grid;
-  grid-template-columns: 1.8fr 1fr 1fr;
+  grid-template-columns: minmax(0, 1.8fr) repeat(3, minmax(0, 1fr));
   gap: 0.8rem;
   margin-bottom: 1.5rem;
+}
+
+.filter-panel > input,
+.filter-panel > select {
+  width: 100%;
+  min-width: 0;
+  height: 3rem;
+  padding-block: 0;
+}
+
+.filter-panel > select {
+  display: block;
+  color-scheme: dark;
 }
 
 .two-field-row {
@@ -699,8 +708,7 @@ button:hover {
 }
 
 /* Keep long titles and metadata inside their own layout cells. */
-.game-card-header { flex-wrap: wrap; }
-.game-card-header > div, .ranking-copy, .detail-copy, .community-panel { min-width: 0; }
+.ranking-copy, .detail-copy, .community-panel { min-width: 0; }
 .game-card h3, .ranking-copy h3, .community-panel strong, .profile-header h1 { overflow-wrap: anywhere; }
 .game-card-body { flex: 1; }
 .game-card-body > .text-link { margin-top: auto; }
