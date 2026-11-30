@@ -893,3 +893,9 @@ button:disabled { cursor: not-allowed; opacity: .65; transform: none; }
   .steam-game-row > .secondary-button, .steam-game-actions { margin-inline-start: 2.75rem; }
   .steam-achievements-panel { margin-inline-start: 0; }
 }
+
+/* Follow counts and button on profiles (#62) and the follower lists (#63). */
+.follow-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-top: 0.5rem; }
+.follow-summary p { margin: 0; }
+.follow-summary .form-error { flex-basis: 100%; }
+.follow-list { list-style: none; padding: 1rem 1.25rem; margin: 0 0 1rem; display: grid; gap: 0.5rem; }
