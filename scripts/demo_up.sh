@@ -56,6 +56,8 @@ if [ "$BUILD" = 1 ]; then
   (cd "$ROOT/frontend" && VITE_API_BASE_URL= npm run build >"$STATE/build.log" 2>&1) || die "frontend build failed; see .demo/build.log."
 fi
 [ -f "$ROOT/frontend/dist/index.html" ] || die "frontend/dist is missing. Run without --no-build."
+# The server loads ../database as a linked package, which needs its own installs (#145).
+[ -d "$ROOT/database/node_modules" ] || npm ci --prefix "$ROOT/database" >/dev/null
 [ -d "$ROOT/server/node_modules" ] || npm ci --prefix "$ROOT/server" >/dev/null
 
 echo "demo_up.sh: starting the API on 127.0.0.1:${PORT} (database ${DB}, origin ${ORIGIN})" >&2
