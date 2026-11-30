@@ -168,7 +168,7 @@ it('[#57] shows the stale note on the library when the response is stale', async
   expect(screen.getByText('Portal')).toBeInTheDocument()
 })
 
-it('[TC-STEAM-04] keeps a Steam outage inside the library panel with a retry', async () => {
+it('[TC-STEAM-02] keeps a Steam outage inside the library panel with a retry', async () => {
   api.steamLibrary.mockRejectedValueOnce(steamError(503, 'STEAM_UNAVAILABLE', 'Steam features are not configured.'))
   const { user } = visit()
   const alert = await screen.findByRole('alert')
@@ -179,7 +179,7 @@ it('[TC-STEAM-04] keeps a Steam outage inside the library panel with a retry', a
   expect(await screen.findByText('Portal')).toBeInTheDocument()
 })
 
-it('[TC-STEAM-04] shows an achievements outage only in that game row', async () => {
+it('[TC-STEAM-02] shows an achievements outage only in that game row', async () => {
   api.steamLibrary.mockResolvedValue(libraryPage([portal, obscure]))
   api.steamAchievements.mockRejectedValue(steamError(503, 'STEAM_UNAVAILABLE', 'Steam is unavailable right now.'))
   const { user } = visit()
@@ -188,7 +188,7 @@ it('[TC-STEAM-04] shows an achievements outage only in that game row', async () 
   expect(screen.getByText('Obscure Indie')).toBeInTheDocument()
 })
 
-it('[TC-STEAM-04] explains a game that is no longer in the synced library', async () => {
+it('[TC-STEAM-02] explains a game that is no longer in the synced library', async () => {
   api.steamLibrary.mockResolvedValue(libraryPage([portal]))
   api.steamAchievements.mockRejectedValue(steamError(404, 'STEAM_GAME_NOT_OWNED', 'This game is not in your synced Steam library.'))
   const { user } = visit()

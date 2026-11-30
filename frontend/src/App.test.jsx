@@ -389,7 +389,7 @@ it('shows the saved profile name and bio when restoring an existing session', as
 it.each([
   ['the status check fails', 'reject'],
   ['the account is linked but every Steam data call fails', 'linked'],
-])('[TC-STEAM-04] keeps the profile usable when %s', async (_label, connection) => {
+])('[TC-STEAM-02] keeps the profile usable when %s', async (_label, connection) => {
   const unavailable = () => Promise.reject(Object.assign(new ApiError('Steam is unavailable right now.', 503, 'STEAM_UNAVAILABLE'), {
     details: { code: 'STEAM_UNAVAILABLE', message: 'Steam is unavailable right now.' },
   }))

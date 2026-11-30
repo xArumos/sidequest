@@ -125,7 +125,7 @@ async function linkedVisit() {
   return { user, sync: await screen.findByRole('button', { name: 'Sync library' }) }
 }
 
-it('[TC-STEAM-03] syncs the library, reports counts and reloads the library panel', async () => {
+it('[TC-STEAM-01] syncs the library, reports counts and reloads the library panel', async () => {
   let finish
   api.syncSteam.mockReturnValue(new Promise(resolve => { finish = resolve }))
   const { user, sync } = await linkedVisit()
@@ -141,7 +141,7 @@ it('[TC-STEAM-03] syncs the library, reports counts and reloads the library pane
   await waitFor(() => expect(api.steamLibrary).toHaveBeenCalledTimes(2))
 })
 
-it('[TC-STEAM-03] explains the sync cooldown in minutes', async () => {
+it('[TC-STEAM-01] explains the sync cooldown in minutes', async () => {
   api.syncSteam.mockRejectedValue(steamError(429, 'STEAM_SYNC_COOLDOWN', 'Synced recently.', { retryAfter: 241 }))
   const { user, sync } = await linkedVisit()
   await user.click(sync)
@@ -186,7 +186,7 @@ it('[#55] shows the privacy steps when the library is hidden by an earlier priva
 it.each([
   ['an outage', steamError(503, 'STEAM_UNAVAILABLE', 'Steam is unavailable right now.')],
   ['a network failure', Object.assign(new Error('Cannot reach SideQuest.'), { status: 0 })],
-])('[TC-STEAM-04] reports %s during sync without hiding the account', async (_label, error) => {
+])('[TC-STEAM-02] reports %s during sync without hiding the account', async (_label, error) => {
   api.syncSteam.mockRejectedValue(error)
   const { user, sync } = await linkedVisit()
   await user.click(sync)
@@ -195,7 +195,7 @@ it.each([
   expect(sync).toBeEnabled()
 })
 
-it('[TC-STEAM-04] rechecks the connection when sync finds Steam is no longer linked', async () => {
+it('[TC-STEAM-02] rechecks the connection when sync finds Steam is no longer linked', async () => {
   api.syncSteam.mockRejectedValue(steamError(409, 'STEAM_NOT_LINKED', 'Link a Steam account first.'))
   const { user, sync } = await linkedVisit()
   api.steamConnection.mockResolvedValue({ steamId: null })
@@ -205,7 +205,7 @@ it('[TC-STEAM-04] rechecks the connection when sync finds Steam is no longer lin
   expect(screen.queryByRole('heading', { name: 'Steam library' })).toBeNull()
 })
 
-it('[TC-STEAM-04] hides sync and the library when Steam is disabled on the server', async () => {
+it('[TC-STEAM-02] hides sync and the library when Steam is disabled on the server', async () => {
   api.steamConnection.mockRejectedValue(steamError(503, 'STEAM_UNAVAILABLE', 'Steam features are not configured.'))
   visit()
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not check your Steam connection')
