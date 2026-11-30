@@ -186,10 +186,43 @@ Games come from [IGDB](https://api-docs.igdb.com/), which uses Twitch app creden
 3. With MongoDB running, import the most-rated games:
 
 ```bash
-npm run import:games -- --limit 500
+npm run import:games -- --limit 7002
 ```
 
+IGDB has 7,002 games that pass the import's filter (more than 20 ratings, main versions only; counted 2026-11-29), so this imports all of them. A smaller `--limit` such as 500 is fine for a quick local setup.
+
 The import upserts by IGDB id, so re-running it refreshes titles, covers, genres, platforms, and Steam app IDs without touching stored ratings. Requests are throttled to IGDB's limit of 4 per second. Tests use `test/fixtures/igdb-games.json` and never call the live API.
+
+### Refreshing the catalog
+
+Re-run the same command whenever you want newer IGDB data, for example before a demo:
+
+```bash
+docker compose up -d            # from the repo root, if MongoDB isn't running
+cd server
+npm run import:games -- --limit 7002
+npm run steam-coverage          # optional: check Steam ID coverage afterwards
+```
+
+- **How long it takes:** the import fetches 500 games per IGDB request, spaced at 4 requests per second. On 2026-11-29 the full 7,002-game import took about 12 seconds; 500 games take about 2.
+- **What changes:** each game is upserted by `igdbId`. Titles, covers, genres, platforms, release dates, summaries and `steamAppIds` are overwritten with IGDB's current values. Ratings, reviews, logs and `ratingCount`/`ratingAvg` are never touched.
+- **What doesn't change:** games are never deleted. A game that drops out of IGDB's top N stays in the catalog with its last imported data, so existing reviews keep working. Raising `--limit` adds games; lowering it removes nothing.
+- **Steam matching:** after a refresh, each user's next `POST /api/steam/sync` re-matches their library, so new or corrected `steamAppIds` take effect without extra steps.
+
+After the full 7,002-game import on 2026-11-29, `npm run steam-coverage` reported 3,744 games (53.5%) with a Steam app ID, and 1,051 of 4,768 PC games (22.0%) missing one. Most of the missing ones are older games whose Steam release is a separate IGDB entry (for example *Age of Empires II* vs. its Definitive Edition, or *Dark Souls* vs. *Prepare to Die Edition*), plus EA titles once sold only on Origin. The matcher's title fallback covers some of these.
+
+#### How large the catalog can grow
+
+Measured on 2026-11-29 with real IGDB data cloned to larger sizes (median times on a developer laptop):
+
+| Games | Browse, search, rating sorts | Genre + platform filter | Steam sync matching (300-game library) |
+|---|---|---|---|
+| 7,002 | ~15 ms | ~8 ms | ~0.3 s |
+| 20,000 | ~40 ms | ~23 ms | ~0.8 s |
+| 50,000 | ~95 ms | ~42 ms | ~1.7 s |
+| 100,000 | ~175 ms | ~75 ms | ~3.2 s |
+
+Browsing and the matcher's title fallback scan the whole `games` collection, so their cost grows linearly. Loosening the import filter to about 17,000 games (more than 5 ratings) or 31,000 (any ratings) still works unchanged. Going past about 50,000 would need an index the rating sorts can use and a stored normalized title for the matcher.
 
 ## Steam Web API key
 
