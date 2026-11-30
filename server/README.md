@@ -196,3 +196,21 @@ The import upserts by IGDB id, so re-running it refreshes titles, covers, genres
 Steam features are optional. Put a key from https://steamcommunity.com/dev/apikey in the root `.env` as `STEAM_API_KEY`.
 When it is empty, the API starts normally, logs that Steam is disabled, and Steam data routes return `503 STEAM_UNAVAILABLE`.
 The key is never logged or included in responses.
+
+### Steam Web API client
+
+`src/steamApi.js` wraps the four Steam calls the app needs. Build it with `createSteamApi({ apiKey: config.steam.apiKey })`; pass the key explicitly, since it is non-enumerable on `config.steam`.
+It exposes `getOwnedGames(steamId)`, `getPlayerAchievements(steamId, appId)`, `getSchemaForGame(appId)` and `getPlayerSummaries(steamIds)`, each returning normalized objects documented in JSDoc. App IDs are strings, matching `Game.steamAppIds`.
+Requests time out after 5 seconds. Failures throw `SteamApiError` with a `code` (`STEAM_PROFILE_PRIVATE`, `STEAM_NO_DATA`, `STEAM_RATE_LIMITED`, `STEAM_UNAVAILABLE`, `STEAM_BAD_KEY`) and a suggested HTTP `status`; the comment at the top of the file explains how Steam's responses map to each code.
+The key is sent only as the `key` query parameter and is scrubbed from every error. Tests use the `test/fixtures/steam-*.json` fixtures and never call Steam.
+
+### Steam library routes
+
+`src/steamLibrary.js` mounts beside the linking router at `/api/steam`. Both routes require sign-in and a configured key, and answer `409 STEAM_NOT_LINKED` until the user links Steam.
+
+| Method | Route | Purpose |
+|---|---|---|
+| POST | `/api/steam/sync` | Fetch owned games from Steam and replace the user's cached library. Returns `{ syncedAt, gameCount }`. |
+| GET | `/api/steam/library` | The cached library, never calling Steam. `?sort=playtime` (default), `name` or `recent`; `?page`, `?limit` (max 100). Returns `{ games, total, page, pages, syncedAt }`. |
+
+Each user can sync once every 5 minutes; an earlier sync answers `429 STEAM_SYNC_COOLDOWN` with `retryAfter` (seconds) and a `Retry-After` header. A private profile answers `403 STEAM_PROFILE_PRIVATE` and releases the cooldown so the user can retry after fixing it; outages and rate limits keep it. Steam errors keep the cached library. A rejected key is logged and reported to clients as `503 STEAM_UNAVAILABLE`. Games missing from a sync are removed from the cache. Disconnecting Steam deletes the cache and the cooldown.

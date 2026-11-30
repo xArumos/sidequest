@@ -13,6 +13,9 @@ const userSchema = new mongoose.Schema({
   steamId: { type: String, select: false },
   steamLinkHash: { type: String, select: false },
   steamLinkExpiresAt: { type: Date, select: false },
+  // When the last library sync started (drives the sync cooldown) and when one last succeeded.
+  steamSyncStartedAt: { type: Date, select: false },
+  steamSyncedAt: { type: Date, select: false },
 }, { timestamps: true, autoIndex: false });
 
 userSchema.index({ googleId: 1 }, {
