@@ -103,3 +103,57 @@ test('[TC-FE-BROWSER-07] displays the local Google option without configuration 
   await expect(page.getByText(/not configured|until the application is configured/i)).toHaveCount(0)
   await fitsViewport(page)
 })
+
+test('developer registration choice is keyboard accessible and explains the pending backend support', async ({ page }, testInfo) => {
+  await signedOut(page)
+  await page.goto('/register')
+  const regular = page.getByRole('radio', { name: 'Regular User' })
+  await expect(regular).toBeChecked()
+  await regular.focus()
+  await page.keyboard.press('ArrowRight')
+  await expect(page.getByRole('radio', { name: 'Game Developer' })).toBeChecked()
+  await expect(page.getByRole('checkbox', { name: /I certify/ })).toBeVisible()
+  await expect(page.getByText(/registration is currently unavailable/i)).toBeVisible()
+  await fitsViewport(page)
+  if (testInfo.project.name === 'mobile') await page.screenshot({ path: testInfo.outputPath('account-type.png'), fullPage: true })
+})
+
+test('a claimed game supports keyboard cancellation and confirmed moderation', async ({ page }, testInfo) => {
+  await emptyApi(page)
+  const gameId = 'a'.repeat(24)
+  const game = { id: gameId, title: 'Celeste', genres: ['Platform'], platforms: ['PC'], reviewCount: 1, ratingCount: 1, ratingAvg: 1 }
+  const review = { id: 'r1', rating: 1, text: 'Spam link.', user: { id: 'u2', displayName: 'Example Reviewer' } }
+  let removed = false
+  await page.route('**/api/auth/me', route => route.fulfill({ json: { user: {
+    id: 'browser-developer', displayName: 'Example Developer', email: 'developer@example.test', role: 'developer',
+  } } }))
+  await page.route('**/api/dev/games', route => route.fulfill({ json: { games: [game] } }))
+  await page.route(`**/api/games/${gameId}`, route => route.fulfill({ json: { game } }))
+  await page.route(new RegExp(`/api/games/${gameId}/reviews`), route => route.fulfill({ json: { reviews: removed ? [] : [review], pages: 1 } }))
+  await page.route(`**/api/games/${gameId}/developer-requests/me`, route => route.fulfill({ json: { request: { status: 'approved' } } }))
+  await page.route('**/api/dev/reviews/r1', route => {
+    expect(route.request().method()).toBe('DELETE')
+    expect(route.request().postDataJSON()).toEqual({ reason: 'Spam or advertising' })
+    removed = true
+    return route.fulfill({ json: { review: { id: 'r1', removalReason: 'Spam or advertising' } } })
+  })
+  await page.goto('/profile')
+  await expect(page.getByRole('heading', { name: 'Developer Dashboard' })).toBeVisible()
+  await page.getByRole('link', { name: 'Celeste', exact: true }).click()
+  const trigger = page.getByRole('button', { name: 'Remove review by Example Reviewer' })
+  await trigger.focus()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Remove review by Example Reviewer' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('combobox')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  await trigger.click()
+  await dialog.getByRole('combobox').selectOption('Spam or advertising')
+  await fitsViewport(page)
+  if (testInfo.project.name === 'mobile') await page.screenshot({ path: testInfo.outputPath('moderation.png') })
+  await dialog.getByRole('button', { name: 'Remove review', exact: true }).click()
+  await expect(page.getByText('Review removed.')).toBeVisible()
+  await expect(page.getByText('Spam link.')).toHaveCount(0)
+})

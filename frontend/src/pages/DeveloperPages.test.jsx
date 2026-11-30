@@ -12,7 +12,7 @@ vi.mock('../services/auth', async importOriginal => ({
 vi.mock('../services/api', async () => ({ api: (await import('../test/apiMock')).createApiMock() }))
 vi.mock('../components/GoogleSignIn', () => ({ default: () => null }))
 
-const user = { id: 'user-1', displayName: 'Synthetic Player', email: 'player@example.test', avatarUrl: '', admin: false }
+const user = { id: 'user-1', displayName: 'Synthetic Player', email: 'player@example.test', avatarUrl: '', admin: false, role: 'developer' }
 const celeste = {
   id: 'a'.repeat(24), title: 'Celeste', slug: 'celeste', coverUrl: '', genres: ['Platform'], platforms: ['PC'],
   releaseDate: null, ratingAvg: 4.5, ratingCount: 4, summary: '', reviewCount: 1,
@@ -25,6 +25,13 @@ const lastCall = mock => mock.mock.calls.at(-1)[0]
 function visit(path) {
   render(<MemoryRouter initialEntries={[path]}><App /></MemoryRouter>)
 }
+// jsdom has no native dialog methods. The Playwright regression exercises real modal behavior.
+beforeAll(() => {
+  if (!HTMLDialogElement.prototype.showModal) {
+    HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', '') }
+    HTMLDialogElement.prototype.close = function () { this.removeAttribute('open') }
+  }
+})
 beforeEach(() => {
   vi.resetAllMocks()
   auth.me.mockResolvedValue(user)
@@ -33,9 +40,9 @@ beforeEach(() => {
 
 describe('game page developer access (TC-DEV-01)', () => {
   it('requests developer access with a justification and shows the pending state', async () => {
-    api.requestDeveloperAccess.mockResolvedValue({ request: { id: 'd1', status: 'pending' } })
+    api.requestDeveloperAccess.mockResolvedValue({ request: { id: 'd1', status: 'pending', requestedAt: '2026-11-01T12:00:00.000Z' } })
     visit(`/games/${celeste.id}`)
-    await userEvent.click(await screen.findByRole('button', { name: 'Request developer access' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Claim This Game' }))
     const justification = screen.getByRole('textbox', { name: /how did you work/i })
     expect(justification).toHaveFocus()
     await userEvent.click(screen.getByRole('button', { name: 'Send request' }))
@@ -60,7 +67,7 @@ describe('game page developer access (TC-DEV-01)', () => {
     auth.me.mockRejectedValue(new ApiError('Please sign in.', 401))
     visit(`/games/${celeste.id}`)
     await screen.findByRole('heading', { name: 'Celeste' })
-    expect(screen.queryByRole('button', { name: 'Request developer access' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Claim This Game' })).not.toBeInTheDocument()
     expect(api.myDeveloperRequest).not.toHaveBeenCalled()
   })
 
@@ -112,7 +119,7 @@ describe('developer reviews page (TC-DEV-02, TC-DEV-03)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.getByRole('button', { name: 'Remove review by Spammer' })).toHaveFocus()
     await userEvent.click(screen.getByRole('button', { name: 'Remove review by Spammer' }))
-    const reason = screen.getByRole('textbox', { name: /reason for removal/i })
+    const reason = screen.getByRole('combobox', { name: /reason for removal/i })
     const form = reason.closest('form')
     expect(reason).toHaveFocus()
     await userEvent.click(within(form).getByRole('button', { name: 'Remove review' }))
@@ -120,9 +127,9 @@ describe('developer reviews page (TC-DEV-02, TC-DEV-03)', () => {
     expect(reason).toHaveAccessibleDescription('Give a reason for removing this review.')
 
     api.devReviews.mockResolvedValue({ reviews: [], total: 0, page: 1, pages: 0 })
-    await userEvent.type(reason, 'Spam.')
+    await userEvent.selectOptions(reason, 'Spam or advertising')
     await userEvent.click(within(form).getByRole('button', { name: 'Remove review' }))
-    expect(api.removeReview).toHaveBeenCalledWith('r1', 'Spam.')
+    expect(api.removeReview).toHaveBeenCalledWith('r1', 'Spam or advertising')
     const removed = await screen.findByText('Review removed.')
     expect(removed.closest('[role="status"]')).toHaveFocus()
     expect(await screen.findByText('No reviews match these filters.')).toBeInTheDocument()
@@ -135,7 +142,7 @@ describe('developer reviews page (TC-DEV-02, TC-DEV-03)', () => {
     api.devGames.mockResolvedValue({ games: [] })
     visit('/dev')
     expect(await screen.findByRole('heading', { name: 'No developer access yet' })).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: 'Developer' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Developer' })).toBeInTheDocument()
   })
 })
 
@@ -169,5 +176,89 @@ describe('admin page (#93)', () => {
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Request status' }), 'all')
     await waitFor(() => expect(lastCall(api.developerRequests)).toMatchObject({ status: 'all', page: 1 }))
     expect(screen.queryByText('Developer access approved.')).not.toBeInTheDocument()
+  })
+})
+
+describe('developer account authorization and game-page workflows', () => {
+  it.each([undefined, 'regular', 'admin'])('fails closed for an account with role %s', async role => {
+    auth.me.mockResolvedValue({ ...user, role })
+    api.devGames.mockResolvedValue({ games: [celeste] })
+    api.reviews.mockResolvedValue({ reviews: [review], pages: 1 })
+    visit(`/games/${celeste.id}`)
+    await screen.findByText(review.text)
+    expect(screen.queryByRole('button', { name: 'Claim This Game' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /remove review by/i })).not.toBeInTheDocument()
+    expect(api.devGames).not.toHaveBeenCalled()
+  })
+
+  it('shows dashboard claims, retries a failed load, and links to the game and reviews', async () => {
+    api.devGames.mockRejectedValueOnce(new Error('Claims temporarily unavailable.')).mockResolvedValue({ games: [celeste] })
+    visit('/profile')
+    const dashboard = within(await screen.findByRole('region', { name: 'Developer Dashboard' }))
+    expect(dashboard.getByText(/not independently verified/)).toBeInTheDocument()
+    expect(await dashboard.findByRole('alert')).toHaveTextContent('temporarily unavailable')
+    await userEvent.click(dashboard.getByRole('button', { name: 'Try again' }))
+    expect(await dashboard.findByRole('link', { name: celeste.title })).toHaveAttribute('href', `/games/${celeste.id}`)
+    expect(dashboard.getByRole('link', { name: 'Moderate reviews for Celeste' })).toHaveAttribute('href', `/dev?gameId=${celeste.id}`)
+  })
+
+  it('shows an empty dashboard for a developer who has no claims', async () => {
+    visit('/profile')
+    expect(await screen.findByText(/no approved game claims yet/i)).toBeInTheDocument()
+  })
+
+  it('cancels a claim dialog and refreshes a duplicate request without showing false success', async () => {
+    const claim = { id: 'd1', status: 'pending', requestedAt: '2026-11-01T12:00:00.000Z' }
+    api.requestDeveloperAccess.mockRejectedValue(new ApiError('A request already exists.', 409))
+    visit(`/games/${celeste.id}`)
+    await userEvent.click(await screen.findByRole('button', { name: 'Claim This Game' }))
+    const dialog = within(await screen.findByRole('dialog', { name: 'Claim Celeste' }))
+    await userEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+    expect(api.requestDeveloperAccess).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Claim This Game' })).toHaveFocus()
+    await userEvent.click(screen.getByRole('button', { name: 'Claim This Game' }))
+    await userEvent.type(screen.getByRole('textbox', { name: /how did you work/i }), 'I developed levels.')
+    api.myDeveloperRequest.mockResolvedValue({ request: claim })
+    await userEvent.click(screen.getByRole('button', { name: 'Send request' }))
+    expect(await screen.findByText(/waiting for approval/i)).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('already exists')
+    expect(screen.queryByRole('button', { name: 'Claim This Game' })).not.toBeInTheDocument()
+  })
+
+  it('retains context and reports an unauthorized claim from the server', async () => {
+    api.requestDeveloperAccess.mockRejectedValue(new ApiError('Developer role required.', 403))
+    visit(`/games/${celeste.id}`)
+    await userEvent.click(await screen.findByRole('button', { name: 'Claim This Game' }))
+    await userEvent.type(screen.getByRole('textbox', { name: /how did you work/i }), 'I worked on the art.')
+    await userEvent.click(screen.getByRole('button', { name: 'Send request' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Developer role required')
+    expect(screen.getByRole('dialog', { name: 'Claim Celeste' })).toBeInTheDocument()
+  })
+
+  it('hides review removal for unclaimed games even for a developer', async () => {
+    api.reviews.mockResolvedValue({ reviews: [review], pages: 1 })
+    visit(`/games/${celeste.id}`)
+    await screen.findByText(review.text)
+    expect(await screen.findByRole('button', { name: 'Claim This Game' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: /remove review by/i })).not.toBeInTheDocument()
+  })
+
+  it('keeps a review on failure and refreshes it after confirmed removal', async () => {
+    api.devGames.mockResolvedValue({ games: [celeste] })
+    api.reviews.mockResolvedValue({ reviews: [review], pages: 1 })
+    api.removeReview.mockRejectedValueOnce(new ApiError('Access was revoked.', 403))
+    visit(`/games/${celeste.id}`)
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove review by Spammer' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Remove review by Spammer' }))
+    expect(dialog.getByText(review.text)).toBeVisible()
+    await userEvent.selectOptions(dialog.getByRole('combobox', { name: 'Reason for removal' }), 'Spam or advertising')
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove review' }))
+    expect(await dialog.findByRole('alert')).toHaveTextContent('Access was revoked')
+    expect(api.reviews).toHaveBeenCalledTimes(1)
+    api.removeReview.mockResolvedValue({ review: { id: review.id, removedAt: '2026-11-02T00:00:00Z' } })
+    api.reviews.mockResolvedValue({ reviews: [], pages: 0 })
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove review' }))
+    expect(await screen.findByText('Review removed.')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText(review.text)).not.toBeInTheDocument())
   })
 })
