@@ -54,6 +54,17 @@ it('[PBI-23] confirms a successful callback against server state and displays th
   expect(screen.getByAltText('')).toHaveAttribute('src', 'https://cdn.example.test/avatar.jpg')
 })
 
+it('[PBI-23] shows the link without a persona when the server has none, and links to the Steam page', async () => {
+  // What GET /api/steam answers without STEAM_API_KEY or when GetPlayerSummaries fails.
+  api.steamConnection.mockResolvedValue({ steamId, personaName: null, avatarUrl: null, profileUrl: null })
+  visit()
+  expect(await screen.findByText('Connected to Steam.')).toBeInTheDocument()
+  expect(screen.getByText('Steam ID ' + steamId)).toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: 'View Steam profile' })).toBeNull()
+  expect(screen.queryByAltText('')).toBeNull()
+  expect(screen.getByRole('link', { name: 'Log your Steam games' })).toHaveAttribute('href', '/steam')
+})
+
 it('[TC-STEAM-02] does not report success from an unconfirmed callback', async () => {
   const user = visit('?steam=linked')
   expect(await screen.findByRole('alert')).toHaveTextContent('could not confirm')

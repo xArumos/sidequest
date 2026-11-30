@@ -5,6 +5,11 @@ import Layout from './components/Layout'
 import GameCard from './components/GameCard'
 import ReviewForm from './components/ReviewForm'
 import SteamConnection from './components/SteamConnection'
+import { UserGameSteamProgress } from './components/SteamProgress'
+import AchievementBadge from './components/AchievementBadge'
+import SteamPage from './pages/SteamPage'
+import { useUserAchievements } from './services/useUserAchievements'
+import { useSteamLinked } from './services/useSteamLinked'
 import GoogleSignIn from './components/GoogleSignIn'
 import AccountTypePrompt from './components/AccountTypePrompt'
 import { auth } from './services/auth'
@@ -344,19 +349,6 @@ function GameDiscoveryPage({ wishlistProps }) {
   )
 }
 
-// One line of Steam achievement progress for the signed-in user on a game page.
-function SteamProgress({ achievements }) {
-  if (!achievements) return null
-  return (
-    <p className="subtle-text steam-progress">
-      {achievements.hasAchievements
-        ? `Steam achievements: ${achievements.unlocked} / ${achievements.total} unlocked`
-        : 'Steam: no achievements for this game'}
-      {achievements.stale && ' (may be out of date)'}
-    </p>
-  )
-}
-
 function GameDetailsPage({ isAuthenticated, userId, library, onError }) {
   const { gameId } = useParams()
   const [reviewPage, setReviewPage] = useState(1)
@@ -364,10 +356,6 @@ function GameDetailsPage({ isAuthenticated, userId, library, onError }) {
   const reviews = useApi(signal => api.reviews(gameId, { page: reviewPage, limit: 10 }, signal), [gameId, reviewPage])
   const mine = useApi(signal => (isAuthenticated ? api.myLog(gameId, signal) : Promise.resolve({ log: null })),
     [gameId, isAuthenticated, library.version])
-  // Steam progress beside the user's rating (#51). Optional: any failure just hides it.
-  const steam = useApi(signal => (isAuthenticated && userId
-    ? api.userGameAchievements(userId, gameId, signal)
-    : Promise.resolve({ achievements: null })), [gameId, isAuthenticated, userId])
 
   if (game.error?.status === 404 || game.error?.status === 400) {
     return <section className="content-section empty-state card-panel"><h1>Game not found</h1>
@@ -452,7 +440,8 @@ function GameDetailsPage({ isAuthenticated, userId, library, onError }) {
               <button type="button" className="secondary-button" onClick={deleteReview}>Delete my review</button>
             </div>
           )}
-          <SteamProgress achievements={steam.data?.achievements} />
+          {/* Steam progress beside the user's rating (#51, #52). Optional: any failure just hides it. */}
+          <UserGameSteamProgress userId={userId} gameId={gameId} />
           {!myLog?.removed && <ReviewForm available onSubmit={saveReview} />}
         </div>
       )}
@@ -542,7 +531,9 @@ function RemovedReviewNotice({ removed }) {
   </p>
 }
 
-function HistoryList({ logs, emptyText, showRemovalNotes = false }) {
+// `userId` owns the logs; their Steam achievement progress shows beside each rating (#53).
+function HistoryList({ userId, logs, emptyText, showRemovalNotes = false }) {
+  const steam = useUserAchievements(userId, logs.map(log => log.game.id))
   if (!logs.length) return <p className="subtle-text">{emptyText}</p>
   return <div className="review-list">
     {logs.map(log => (
@@ -551,6 +542,7 @@ function HistoryList({ logs, emptyText, showRemovalNotes = false }) {
           <div>
             <Link to={`/games/${log.game.id}`}><strong>{log.game.title}</strong></Link>
             {log.rating && <p aria-label={`${log.rating} out of 5 stars`}>{stars(log.rating)}</p>}
+            <AchievementBadge progress={steam[log.game.id]} />
           </div>
           <span className="review-title">{[STATUS_LABELS[log.status], formatDate(log.updatedAt)].filter(Boolean).join(' · ')}</span>
         </div>
@@ -582,7 +574,7 @@ function ProfilePage({ user, library }) {
       </div>
       <div className="card-panel"><h2>Played games and rating history</h2>
         <LoadState loading={history.loading && !history.data} error={history.error} onRetry={history.reload}>
-          <HistoryList logs={history.data?.logs ?? []} emptyText="Rate a game or add one to your lists and it will show up here." showRemovalNotes />
+          <HistoryList userId={user.id} logs={history.data?.logs ?? []} emptyText="Rate a game or add one to your lists and it will show up here." showRemovalNotes />
         </LoadState>
       </div>
       <SteamConnection />
@@ -760,7 +752,7 @@ function UserProfilePage() {
         {history.error?.code === 'ACTIVITY_PRIVATE'
           ? <p role="status" className="subtle-text">{person.activityVisibility === 'followers' ? "Only followers can see this player's activity." : "This player's activity is private."}</p>
           : <LoadState loading={history.loading} error={history.error} onRetry={history.reload}>
-            <HistoryList logs={history.data?.logs ?? []} emptyText="No public activity yet." />
+            <HistoryList userId={userId} logs={history.data?.logs ?? []} emptyText="No public activity yet." />
           </LoadState>}
       </div>
     </div>
@@ -795,6 +787,7 @@ function App() {
   }, [accountId])
   const isDeveloper = developerGames.data?.accountId === accountId && Boolean(developerGames.data?.games?.length)
   const library = useLibrary(isAuthenticated)
+  const steamLinked = useSteamLinked(isAuthenticated)
   const [actionError, setActionError] = useState('')
   const [notice, setNotice] = useState('')
   const [accountDeleted, setAccountDeleted] = useState(false)
@@ -855,7 +848,7 @@ function App() {
   }
 
   return (
-    <Layout isAuthenticated={isAuthenticated} isAdmin={userProfile?.admin === true} isDeveloper={isDeveloper} onLogout={logout} busy={busy}>
+    <Layout isAuthenticated={isAuthenticated} isAdmin={userProfile?.admin === true} isDeveloper={isDeveloper} hasSteam={steamLinked} onLogout={logout} busy={busy}>
       {error && <div className="card-panel" role="alert">{error} <button type="button" className="secondary-button" onClick={() => { setError(''); setChecking(true); setAttempt(value => value + 1) }}>Retry connection</button></div>}
       {notice && (
         <div className="card-panel notice">
@@ -911,6 +904,7 @@ function App() {
             </ProtectedRoute>
           }
         />
+        <Route path="/steam" element={<ProtectedRoute isAuthenticated={isAuthenticated}><SteamPage library={library} onError={setActionError} /></ProtectedRoute>} />
         <Route path="/dev" element={<ProtectedRoute isAuthenticated={isAuthenticated}><DeveloperPage games={developerGames} /></ProtectedRoute>} />
         <Route path="/admin" element={<ProtectedRoute isAuthenticated={isAuthenticated}>{userProfile?.admin ? <AdminPage /> : <NotFoundPage />}</ProtectedRoute>} />
         <Route path="*" element={<NotFoundPage />} />

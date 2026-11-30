@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '../services/api'
 import { useApi } from '../services/useApi'
 import {
@@ -142,6 +142,7 @@ export default function SteamConnection() {
             {account.personaName && <p>{account.personaName}</p>}
             <p>Steam ID {account.steamId}</p>
             {profileUrl && <p><a href={profileUrl} referrerPolicy="no-referrer">View Steam profile</a></p>}
+            <p><Link to="/steam">Log your Steam games</Link></p>
           </div>
         </div>
         <div className="inline-actions">

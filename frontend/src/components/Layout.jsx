@@ -1,6 +1,6 @@
 import { NavLink, Link } from 'react-router-dom'
 
-export default function Layout({ isAuthenticated, isAdmin = false, isDeveloper = false, onLogout, busy, children }) {
+export default function Layout({ isAuthenticated, isAdmin = false, isDeveloper = false, hasSteam = false, onLogout, busy, children }) {
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main-content">Skip to content</a>
@@ -20,6 +20,7 @@ export default function Layout({ isAuthenticated, isAdmin = false, isDeveloper =
               <NavLink to="/profile">Profile</NavLink>
               <NavLink to="/wishlist">Wishlist</NavLink>
               <NavLink to="/backlog">Backlog</NavLink>
+              {hasSteam && <NavLink to="/steam">Steam</NavLink>}
             </>
           )}
           {isAuthenticated && isDeveloper && <NavLink to="/dev">Developer</NavLink>}
