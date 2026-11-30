@@ -414,35 +414,49 @@ Core flows work with a keyboard and a screen reader.
 
 ## Automated test traceability
 
-Where each case is covered in code, as of 2026-11-29. Test names are quoted from the files, and most of them carry the TC ID in brackets or parentheses. A case marked **open PR** is covered only on a branch that hasn't merged yet. **Manual** means no automated test covers that part, so run the steps above. Update this table when tests change.
+Where each case is covered in code, as of 2026-11-30. Test names are quoted from the files, and most of them carry the TC ID in brackets or parentheses. A case marked **open PR** is covered only on a branch that hasn't merged yet (#128–#131 at the time of writing). **Manual** means no automated test covers that part, so run the steps above. Update this table when tests change.
 
 | Case | Automated coverage | Still manual |
 |---|---|---|
 | TC-RATE-01 | `server/test/logs.test.js` "posts a rating and review and updates the game average"; `frontend/src/components/ReviewForm.test.jsx` [TC-RATE-01]; `frontend/src/App.test.jsx` [TC-RATE-01] | Full browser flow |
-| TC-LOGIN-01 | `server/test/auth.test.js` Google and password login; `server/test/users.test.js` "public profile and history…" (PBI-03); `frontend/src/App.test.jsx` [TC-LOGIN-01] | Full browser flow (#103 adds E2E harness, open PR) |
+| TC-LOGIN-01 | `server/test/auth.test.js` Google and password login; `server/test/users.test.js` "public profile and history…" (PBI-03); `frontend/src/App.test.jsx` [TC-LOGIN-01] | Full browser flow (`frontend/e2e/`, see the regression run) |
 | TC-SORT-01 | `server/test/games.test.js` "searches, filters, and sorts together"; `database/tests/games.test.js` filter and sort tests; `frontend/src/App.test.jsx` [TC-FE-APP-14] | — |
 | TC-USRDATA-01 | `server/test/users.test.js` "adds and removes wishlist games"; `frontend/src/App.test.jsx` [TC-USRDATA-01]; `frontend/src/components/GameCard.test.jsx` [TC-FE-WISHLIST-01/02] | — |
-| TC-USRDATA-02 | `server/test/users.test.js` "adds and removes backlog games, keeping any rating" | Frontend test (in #104, open PR) |
-| TC-STEAM-01 | Linking: `server/test/steam.test.js`. Library sync: `server/test/steamLibrary.test.js` (#113, open PR). Catalog matching: `database/tests/steamMatch.test.js` (#100) and `server/test/steamLibrary.test.js` "catalog matching" (#114), both open PRs. Achievements: `server/test/steamAchievements.test.js` (#115, open PR) | Achievements beside the user's rating (PBI-26, #51, not built); real Steam accounts |
-| TC-FRIEND-01 | `server/test/follows.test.js` (#104, open PR; one-way follows, see open question 3) | Friend requests, if two-way friends are chosen |
-| TC-DEV-01 | `server/test/developers.test.js`; `frontend/src/pages/DeveloperPages.test.jsx` (#105, open PR) | — |
-| TC-DEV-02 | `server/test/developers.test.js`; `frontend/src/pages/DeveloperPages.test.jsx` (#105, open PR) | — |
+| TC-USRDATA-02 | `server/test/users.test.js` "adds and removes backlog games, keeping any rating"; `frontend/src/App.test.jsx` [TC-USRDATA-02-backlog] | — |
+| TC-STEAM-01 | Linking: `server/test/steam.test.js`; `frontend/src/components/SteamConnection.test.jsx` [PBI-23]. Library sync: `server/test/steamLibrary.test.js`; `SteamConnection.test.jsx` [TC-STEAM-01] (#129, open PR). Catalog matching: `database/tests/steamMatch.test.js` and `server/test/steamLibrary.test.js` "catalog matching". Achievements: `server/test/steamAchievements.test.js`; `frontend/src/components/SteamLibrary.test.jsx` [PBI-24] (#129, open PR). Achievements by SideQuest game, with activity privacy (PBI-26): `server/test/userAchievements.test.js` (#128, open PR); `frontend/src/App.test.jsx` [TC-STEAM-01] game page progress (#130, open PR) | Real Steam accounts |
+| TC-FRIEND-01 | `server/test/follows.test.js` (one-way follows, see open question 3) | Friend requests, if two-way friends are chosen |
+| TC-DEV-01 | `server/test/developers.test.js`; `frontend/src/pages/DeveloperPages.test.jsx` | — |
+| TC-DEV-02 | `server/test/developers.test.js`; `frontend/src/pages/DeveloperPages.test.jsx` | — |
 | TC-RATE-02 | `server/test/logs.test.js` "accepts ratings 1 to 5 and rejects everything else"; `database/tests/models.test.js` "Review rating"; `frontend/src/components/RatingInput.test.jsx` [TC-RATE-02] | — |
 | TC-RATE-03 | `server/test/logs.test.js` "only the owner can edit or delete a record"; `frontend/src/App.test.jsx` [TC-RATE-03] | — |
 | TC-LOGIN-02 | `server/test/auth.test.js` invalid credentials, wrong passwords, rate limits, tampered cookies, logout; `server/test/session.test.js` protected routes; `frontend/src/App.test.jsx` [TC-LOGIN-02]; `frontend/src/services/password-ui.test.jsx` [TC-FE-PASSWORD-01–06] | — |
-| TC-STEAM-02 | Error mapping: `server/test/steamApi.test.js` (#101). Private profile, outage, rate limit, bad key, unlinked user: `server/test/steamLibrary.test.js` (#113). No achievements, missing schema, stale cache: `server/test/steamAchievements.test.js` (#115). Disconnect purge: `server/test/steam.test.js` (#112). UI: `frontend/src/components/SteamConnection.test.jsx` (#111). All are open PRs | Ratings and reviews still work during a Steam outage (browser); UI error states (#55–#57) |
+| TC-STEAM-02 | Server (#58): error mapping (timeout, 429, 5xx, bad key) in `server/test/steamApi.test.js`; private profile, outage, rate limit, bad or missing key, unlinked user in `server/test/steamLibrary.test.js`; no achievements, missing or partial schema, stale cache, schema retry backoff in `server/test/steamAchievements.test.js`; null instead of errors when Steam is off, fails or the profile is private in `server/test/userAchievements.test.js` (#128, open PR); disconnect purge in `server/test/steam.test.js`. UI (#55–#57, #58), all in #129/#130, open PRs: private profile steps and Try again `SteamConnection.test.jsx` [#55]; no achievements and missing icons or descriptions `SteamLibrary.test.jsx` [#56]; stale banner `SteamLibrary.test.jsx` [#57]; outage, unlinked, Steam disabled `SteamConnection.test.jsx` and `SteamLibrary.test.jsx` [TC-STEAM-02]; profile and game page still render when every Steam call fails `App.test.jsx` [TC-STEAM-02] | Ratings and reviews still work during a real Steam outage (browser, step 3–4) |
 | TC-SORT-02 | `server/test/games.test.js` "ranks only games at or above the minimum rating count"; `database/tests/games.test.js` "ranks top games…"; `frontend/src/App.test.jsx` [TC-SORT-02] | — |
 | TC-SORT-03 | `server/test/games.test.js` "searches, filters, and sorts together", "returns an empty page…"; `frontend/src/App.test.jsx` [TC-SORT-03] | — |
-| TC-RATE-04 | `server/test/logs.test.js` "validates review text and request shape"; `frontend/src/components/ReviewForm.test.jsx` [TC-FE-RATE-05] (2000-character boundary) | XSS rendering (#102 adds tests, open PR) |
+| TC-RATE-04 | `server/test/logs.test.js` "validates review text and request shape"; `frontend/src/components/ReviewForm.test.jsx` [TC-FE-RATE-05] (2000-character boundary) | — (`frontend/src/App.xss.test.jsx` covers XSS rendering) |
 | TC-CAT-01 | `server/test/games.test.js` "distinguishes an invalid game id from a missing game", "rejects bad query parameters"; `database/tests/games.test.js`; `frontend/src/App.test.jsx` [TC-FE-UNAVAILABLE-DETAIL] | — |
 | TC-WISH-01 | `server/test/users.test.js` "wishlists are private by default and the owner can share them"; `frontend/src/App.test.jsx` [TC-WISH-01], [TC-FE-PRIVACY-01] | — |
-| TC-PRIV-01 | `server/test/privacy.test.js` (#104, open PR) | — |
-| TC-DEV-03 | `server/test/dev-reviews.test.js`; `frontend/src/pages/DeveloperPages.test.jsx` (#105, open PR) | — |
+| TC-PRIV-01 | `server/test/privacy.test.js` | — |
+| TC-DEV-03 | `server/test/dev-reviews.test.js`; `frontend/src/pages/DeveloperPages.test.jsx` | — |
 | TC-A11Y-01 | `frontend/src/components/Layout.test.jsx` [TC-FE-NAV-01–03]; `frontend/src/components/RatingInput.test.jsx` [TC-FE-RATE-01]; `frontend/e2e/frontend.spec.js` [TC-FE-BROWSER-02] | Screen reader pass |
 
 ### Regression run before the demo
 
-Not run yet. Before the demo, run every package's suite on `main` (`npm test` in `database/`, `server/` and `frontend/`, plus `npm run test:integration` in `server/` and the Playwright specs), and record the date, commit and pass/fail counts here.
+Run on 2026-11-30 against a local merge of `main` (1278628) with the open demo PRs #128, #129, #130 and #131. The only conflict was both #128 and #131 appending a file to the `npm test` list in `server/package.json`; keep both.
+
+| Suite | Command | Result |
+|---|---|---|
+| Database | `cd database && npm test` | 128 passed, 0 failed |
+| Server unit | `cd server && npm test` | 233 passed, 0 failed |
+| Server integration (Docker MongoDB) | `cd server && npm run test:integration` | 6 passed, 0 failed |
+| Frontend unit | `cd frontend && npm test` | 172 passed, 0 failed |
+| Frontend lint | `cd frontend && npm run lint` | 0 errors, 4 warnings (all already on `main`) |
+| Frontend build | `cd frontend && npm run build` | Passed |
+| Browser specs | `cd frontend && npm run test:browser` | Not run: Playwright's Chromium isn't installed on the machine used (`npm run test:e2e:install`). Run before the demo where it is. |
+
+Rerun on `main` after those PRs merge and update this table.
+
+**Demo data:** `MONGODB_DB_NAME=sidequest_demo npm run seed:demo` in `server/` (#131) seeds users for every privacy setting, ratings, follows, an approved developer and a removed review. The accounts are listed in `server/README.md`.
 
 ## Rubric coverage
 
