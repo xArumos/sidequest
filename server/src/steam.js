@@ -131,7 +131,7 @@ function createSteamRouter({ requireAuth, frontendOrigin, fetchSteam = fetch }) 
   // fails, the caller gets an error and can safely retry, since this is idempotent.
   router.delete('/', requireAuth, async (req, res) => {
     const user = req.session.userId;
-    await User.updateOne({ _id: user }, { $unset: { steamId: '', steamSyncStartedAt: '', steamSyncedAt: '', ...clearPending } });
+    await User.updateOne({ _id: user }, { $unset: { steamId: '', steamSyncStartedAt: '', steamSyncedAt: '', steamPrivacyIssue: '', ...clearPending } });
     await Promise.all([SteamLibrary.deleteMany({ user }), SteamAchievements.deleteMany({ user })]);
     res.sendStatus(204);
   });
