@@ -28,7 +28,12 @@ const fakeSteamApi = {
     const reply = ownedGames[steamId];
     return typeof reply === 'function' ? reply() : reply ?? [];
   },
+  async getPlayerSummaries(steamId) {
+    calls.push(['summaries', steamId]);
+    return typeof summaries === 'function' ? summaries() : summaries;
+  },
 };
+let summaries; // GetPlayerSummaries reply, or a function returning/throwing
 
 const game = (appId, name, playtimeMinutes, lastPlayed) => ({
   appId, name, playtimeMinutes, lastPlayedAt: lastPlayed ? new Date(lastPlayed) : null, iconUrl: `https://icons/${appId}.jpg`,
@@ -59,12 +64,13 @@ beforeEach(async () => {
   await Promise.all([SteamLibrary.deleteMany({}), SteamAchievements.deleteMany({}), Game.deleteMany({})]);
   clock = Date.parse('2026-11-01T12:00:00Z');
   calls = [];
+  summaries = [];
   errors.length = 0;
   ownedGames = {
     [ALICE_STEAM]: [game('620', 'Portal 2', 900, '2026-10-01'), game('400', 'Portal', 300, '2026-10-20'), game('70', 'Half-Life', 300)],
     [BOB_STEAM]: [game('620', 'Portal 2', 5)],
   };
-  const clearSync = { steamSyncStartedAt: '', steamSyncedAt: '' };
+  const clearSync = { steamSyncStartedAt: '', steamSyncedAt: '', steamPrivacyIssue: '' };
   await User.updateOne({ _id: alice.id }, { $set: { steamId: ALICE_STEAM }, $unset: clearSync });
   await User.updateOne({ _id: bob.id }, { $set: { steamId: BOB_STEAM }, $unset: clearSync });
 });
@@ -182,20 +188,68 @@ test('concurrent syncs call Steam once', async () => {
   assert.deepEqual(calls, [ALICE_STEAM]);
 });
 
+const privateOwnedGames = () => {
+  throw new SteamApiError('STEAM_PROFILE_PRIVATE', 'This Steam profile\'s game details are not public.');
+};
+const player = visibility => [{ steamId: ALICE_STEAM, personaName: 'alice', avatarUrl: '', profileUrl: '', visibility }];
+
 test('a private profile answers 403 and releases the cooldown so the user can retry', async () => {
   await sync();
   advance(SYNC_COOLDOWN_MS);
-  ownedGames[ALICE_STEAM] = () => {
-    throw new SteamApiError('STEAM_PROFILE_PRIVATE', 'This Steam profile\'s game details are not public.');
-  };
+  ownedGames[ALICE_STEAM] = privateOwnedGames;
+  summaries = player('private');
   const failed = await sync();
   assert.equal(failed.status, 403);
   assert.equal(failed.body.error.code, 'STEAM_PROFILE_PRIVATE');
-  assert.equal((await library()).body.total, 3, 'the cached library is kept');
+  assert.equal(failed.body.error.privacy, 'profile');
+  assert.match(failed.body.error.message, /"My profile" and "Game details" to Public/);
+  assert.deepEqual(calls.slice(-1), [['summaries', ALICE_STEAM]]);
+
+  const blocked = await library();
+  assert.equal(blocked.status, 403, 'the library stays hidden until a sync succeeds');
+  assert.deepEqual(blocked.body.error, failed.body.error);
+  assert.equal(await SteamLibrary.countDocuments({ user: alice.id }), 3, 'the cache is kept for when the user fixes it');
 
   ownedGames[ALICE_STEAM] = [game('620', 'Portal 2', 1)];
   assert.equal((await sync()).status, 200, 'no cooldown after fixing the profile');
-  assert.equal((await library()).body.total, 1);
+  assert.equal((await library()).body.total, 1, 'a successful sync clears the privacy flag');
+});
+
+test('a public profile with private game details names the game-details setting', async () => {
+  ownedGames[ALICE_STEAM] = privateOwnedGames;
+  summaries = player('public');
+  const failed = await sync();
+  assert.equal(failed.status, 403);
+  assert.equal(failed.body.error.privacy, 'gameDetails');
+  assert.match(failed.body.error.message, /set "Game details" to Public/);
+  assert.equal((await library()).body.error.privacy, 'gameDetails');
+});
+
+test('the privacy check handles a missing player and a failed GetPlayerSummaries', async () => {
+  ownedGames[ALICE_STEAM] = privateOwnedGames;
+  const cases = [
+    [[], 'profile'], // Steam returned no player it can see: treat the whole profile as private.
+    [() => { throw new SteamApiError('STEAM_UNAVAILABLE', 'Steam timed out.'); }, 'gameDetails'],
+  ];
+  for (const [reply, expected] of cases) {
+    summaries = reply;
+    const failed = await sync();
+    assert.equal(failed.status, 403);
+    assert.equal(failed.body.error.privacy, expected);
+  }
+});
+
+test('a successful sync never calls GetPlayerSummaries', async () => {
+  await sync();
+  assert.deepEqual(calls, [ALICE_STEAM]);
+});
+
+test('disconnecting clears the privacy flag', async () => {
+  ownedGames[ALICE_STEAM] = privateOwnedGames;
+  await sync();
+  await api.request('/steam', { method: 'DELETE', cookie: alice.cookie });
+  await User.updateOne({ _id: alice.id }, { $set: { steamId: ALICE_STEAM } });
+  assert.equal((await library()).status, 200);
 });
 
 test('Steam outages and rate limits keep the cooldown and the cache', async () => {

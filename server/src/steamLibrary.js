@@ -37,6 +37,16 @@ function libraryItem(entry) {
   };
 }
 
+// What a private Steam profile answers, with the setting the user must change.
+// `privacy` lets the UI show the right instructions and a "Try again" button.
+const PRIVACY_HELP = {
+  profile: 'Your Steam profile is private. In Steam, open Edit Profile → Privacy Settings, set "My profile" and "Game details" to Public, then try again.',
+  gameDetails: 'Your Steam game details are private. In Steam, open Edit Profile → Privacy Settings, set "Game details" to Public, then try again.',
+};
+function sendPrivateProfile(res, privacy) {
+  return res.status(403).json({ error: { code: 'STEAM_PROFILE_PRIVATE', message: PRIVACY_HELP[privacy], privacy } });
+}
+
 const notLinked = () => new HttpError(409, 'STEAM_NOT_LINKED', 'Link a Steam account first.');
 
 /**
@@ -54,10 +64,23 @@ function createSteamLibraryRouter({
   const steamEnabled = requireSteamApiKey(steamConfig);
 
   async function linkedUser(userId) {
-    const user = await User.findById(userId).select('+steamId +steamSyncStartedAt +steamSyncedAt').lean();
+    const user = await User.findById(userId).select('+steamId +steamSyncStartedAt +steamSyncedAt +steamPrivacyIssue').lean();
     if (!user) throw new HttpError(401, 'UNAUTHENTICATED', 'Please sign in.');
     if (!user.steamId) throw notLinked();
     return user;
+  }
+
+  // GetOwnedGames can't tell a private profile from a public profile with private
+  // game details, so ask GetPlayerSummaries, whose communityvisibilitystate can.
+  // Only called after a private-profile failure, so normal syncs cost one call.
+  async function privacyIssue(steamId) {
+    try {
+      const [player] = await steamApi.getPlayerSummaries(steamId);
+      return player && player.visibility === 'public' ? 'gameDetails' : 'profile';
+    } catch (error) {
+      if (!(error instanceof SteamApiError)) throw error;
+      return 'gameDetails'; // The owned-games check already failed; that is the setting to fix either way.
+    }
   }
 
   function sendSteamError(res, error) {
@@ -98,6 +121,11 @@ function createSteamLibraryRouter({
     try {
       games = await steamApi.getOwnedGames(user.steamId);
     } catch (error) {
+      if (error instanceof SteamApiError && error.code === 'STEAM_PROFILE_PRIVATE') {
+        const privacy = await privacyIssue(user.steamId);
+        await User.updateOne({ _id: userId, steamId: user.steamId }, { $set: { steamPrivacyIssue: privacy } });
+        error.privacy = privacy;
+      }
       if (!(error instanceof SteamApiError) || RELEASES_COOLDOWN.has(error.code)) {
         const previous = claimed.steamSyncStartedAt;
         await User.updateOne(
@@ -105,6 +133,7 @@ function createSteamLibraryRouter({
           previous ? { $set: { steamSyncStartedAt: previous } } : { $unset: { steamSyncStartedAt: '' } },
         );
       }
+      if (error.privacy) return sendPrivateProfile(res, error.privacy);
       if (error instanceof SteamApiError) return sendSteamError(res, error);
       throw error;
     }
@@ -138,7 +167,7 @@ function createSteamLibraryRouter({
     // ran, so drop what this sync just wrote rather than resurrecting it.
     const stillLinked = await User.findOneAndUpdate(
       { _id: userId, steamId: user.steamId },
-      { $set: { steamSyncedAt: fetchedAt } },
+      { $set: { steamSyncedAt: fetchedAt }, $unset: { steamPrivacyIssue: '' } },
     ).lean();
     if (!stillLinked) {
       await SteamLibrary.deleteMany({ user: userId });
@@ -151,6 +180,8 @@ function createSteamLibraryRouter({
   // The cached library. Never calls Steam.
   router.get('/library', requireAuth, steamEnabled, async (req, res) => {
     const user = await linkedUser(req.session.userId);
+    // Until a sync succeeds again, the cache may be out of date with what the user now hides.
+    if (user.steamPrivacyIssue) return sendPrivateProfile(res, user.steamPrivacyIssue);
     const sort = textParam(req.query, 'sort') || 'playtime';
     if (!Object.hasOwn(SORTS, sort)) {
       throw new HttpError(400, 'INVALID_QUERY', `sort must be one of: ${Object.keys(SORTS).join(', ')}.`);
