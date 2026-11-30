@@ -62,7 +62,7 @@ Stop MongoDB with `docker compose stop mongodb` when you're done.
 
 ## Connect Steam
 
-Sign into SideQuest and open **Profile → Connect Steam**. Steam asks you to sign in and then returns you to SideQuest. Use **Disconnect Steam** on the same page to remove the link.
+Sign into SideQuest and open **Profile → Connect Steam**. Steam asks you to sign in and then returns you to SideQuest. Use **Disconnect Steam** on the same page to remove the link. Disconnecting also deletes your cached Steam library and achievements.
 
 Account linking uses Steam OpenID and requires no Steam API key. Keep `FRONTEND_ORIGIN` set to the address you open in the browser. That origin must route `/api/steam/callback` to the API, as the Vite dev proxy does.
 
