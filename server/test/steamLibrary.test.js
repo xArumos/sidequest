@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
-const { after, before, beforeEach, test } = require('node:test');
+const { after, before, beforeEach, describe, test } = require('node:test');
 const User = require('sidequest-database/models/User');
+const Game = require('sidequest-database/models/Game');
 const SteamLibrary = require('sidequest-database/models/SteamLibrary');
 const SteamAchievements = require('sidequest-database/models/SteamAchievements');
 const { requireAuth } = require('../src/auth');
@@ -55,7 +56,7 @@ before(async () => {
 after(async () => api?.stop());
 
 beforeEach(async () => {
-  await Promise.all([SteamLibrary.deleteMany({}), SteamAchievements.deleteMany({})]);
+  await Promise.all([SteamLibrary.deleteMany({}), SteamAchievements.deleteMany({}), Game.deleteMany({})]);
   clock = Date.parse('2026-11-01T12:00:00Z');
   calls = [];
   errors.length = 0;
@@ -102,7 +103,7 @@ test('answers 409 STEAM_NOT_LINKED without a linked Steam account', async () => 
 test('sync caches owned games; library returns them by playtime, paginated', async () => {
   const synced = await sync();
   assert.equal(synced.status, 200);
-  assert.deepEqual(synced.body, { syncedAt: new Date(clock).toISOString(), gameCount: 3 });
+  assert.deepEqual(synced.body, { syncedAt: new Date(clock).toISOString(), gameCount: 3, matchedCount: 0 });
   assert.deepEqual(calls, [ALICE_STEAM]);
 
   const first = await library('?limit=2');
@@ -114,7 +115,7 @@ test('sync caches owned games; library returns them by playtime, paginated', asy
   assert.equal(first.body.syncedAt, new Date(clock).toISOString());
   assert.deepEqual(first.body.games[0], {
     appId: '620', name: 'Portal 2', playtimeMinutes: 900, lastPlayedAt: '2026-10-01T00:00:00.000Z',
-    iconUrl: 'https://icons/620.jpg', fetchedAt: new Date(clock).toISOString(),
+    iconUrl: 'https://icons/620.jpg', gameId: null, matchMethod: null, fetchedAt: new Date(clock).toISOString(),
   });
   assert.equal(first.body.games[1].lastPlayedAt, null);
   assert.deepEqual((await library('?limit=2&page=2')).body.games.map(item => item.appId), ['400']);
@@ -127,7 +128,7 @@ test('library sorts by name and by most recently played', async () => {
 });
 
 test('library rejects bad query parameters', async () => {
-  for (const query of ['?sort=price', '?page=0', '?limit=101', '?limit=abc', '?sort=name&sort=playtime']) {
+  for (const query of ['?sort=price', '?page=0', '?limit=101', '?limit=abc', '?sort=name&sort=playtime', '?unmatched=yes']) {
     const result = await library(query);
     assert.equal(result.status, 400, query);
     assert.equal(result.body.error.code, 'INVALID_QUERY');
@@ -240,4 +241,72 @@ test('disconnecting clears the cache and the sync cooldown', async () => {
   await User.updateOne({ _id: alice.id }, { $set: { steamId: ALICE_STEAM } });
   assert.equal((await library()).body.syncedAt, null);
   assert.equal((await sync()).status, 200, 'relinking does not inherit the old cooldown');
+});
+
+// Steam-to-catalog matching during sync (PBI-25, #49 and #50).
+describe('catalog matching', () => {
+  let catalog;
+  beforeEach(async () => {
+    const [portal2, portal, halfLife1, halfLife2, borderlands] = await Game.create([
+      { title: 'Portal 2', steamAppIds: ['620'] },
+      { title: 'Portal' },
+      { title: 'Half-Life' },
+      { title: 'HALF-LIFE' },
+      { title: 'Borderlands', steamAppIds: ['8980', '729040'] },
+    ]);
+    catalog = { portal2, portal, halfLife1, halfLife2, borderlands };
+    ownedGames[ALICE_STEAM] = [
+      game('620', 'Portal 2', 900), game('400', 'Portal™', 800), game('70', 'Half-Life', 700),
+      game('8980', 'Borderlands GOTY', 600), game('729040', 'Borderlands GOTY Enhanced', 500), game('999', 'Unknown Game', 400),
+    ];
+  });
+
+  const matchesOf = async (query = '') => Object.fromEntries(
+    (await library(query)).body.games.map(item => [item.appId, [item.gameId, item.matchMethod]]),
+  );
+
+  test('sync matches on app ID, then title, and never auto-matches ambiguous or unknown games', async () => {
+    assert.equal((await sync()).body.matchedCount, 4);
+    assert.deepEqual(await matchesOf(), {
+      620: [String(catalog.portal2._id), 'appId'],
+      400: [String(catalog.portal._id), 'title'],
+      70: [null, null],
+      8980: [String(catalog.borderlands._id), 'appId'],
+      729040: [String(catalog.borderlands._id), 'appId'],
+      999: [null, null],
+    });
+  });
+
+  test('?unmatched=1 lists only games with no catalog match', async () => {
+    await sync();
+    const result = await library('?unmatched=1');
+    assert.deepEqual(result.body.games.map(item => item.appId), ['70', '999']);
+    assert.equal(result.body.total, 2);
+    assert.equal((await library('?unmatched=0')).body.total, 6);
+  });
+
+  test('re-syncing is idempotent: no duplicates and stable game IDs', async () => {
+    await sync();
+    const first = await matchesOf();
+    advance(SYNC_COOLDOWN_MS);
+    await sync();
+    assert.deepEqual(await matchesOf(), first);
+    assert.equal(await SteamLibrary.countDocuments({ user: alice.id }), 6);
+  });
+
+  test('a game added to the catalog later is matched on the next sync', async () => {
+    await sync();
+    const added = await Game.create({ title: 'Unknown Game' });
+    advance(SYNC_COOLDOWN_MS);
+    assert.equal((await sync()).body.matchedCount, 5);
+    assert.deepEqual((await matchesOf())[999], [String(added._id), 'title']);
+  });
+
+  test('a catalog fix clears a stale match on the next sync', async () => {
+    await sync();
+    await Game.create({ title: 'Portal' }); // "Portal" is now ambiguous
+    advance(SYNC_COOLDOWN_MS);
+    await sync();
+    assert.deepEqual((await matchesOf())[400], [null, null]);
+  });
 });

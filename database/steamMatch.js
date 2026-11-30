@@ -196,29 +196,31 @@ async function matchSteamGames(ownedGames) {
 
 /**
  * Persist a matchSteamGames() result onto the user's SteamLibrary entries in one
- * bulkWrite: matched entries get their gameId, ambiguous and unmatched entries
- * get null (clearing any stale match). Only updates existing entries, never
+ * bulkWrite: matched entries get their gameId and matchMethod, ambiguous and
+ * unmatched entries get null for both (clearing any stale match). Only updates existing entries, never
  * creates them. Idempotent: re-applying the same result modifies nothing.
  *
  * @param {import('mongoose').Types.ObjectId|string} userId
- * @param {{ matched?: Array<{ appId: string, gameId: * }>, ambiguous?: Array<{ appId: string }>, unmatched?: string[] }} result
+ * @param {{ matched?: Array<{ appId: string, gameId: *, method: 'appId'|'title' }>, ambiguous?: Array<{ appId: string }>, unmatched?: string[] }} result
  * @returns {Promise<{ matchedCount: number, modifiedCount: number }>}
  */
 async function applySteamMatches(userId, result) {
   if (!mongoose.isObjectIdOrHexString(userId)) throw new TypeError('userId must be an ObjectId.');
   const user = new mongoose.Types.ObjectId(String(userId));
-  const gameIds = new Map();
-  for (const appId of result?.unmatched ?? []) gameIds.set(normalizeSteamAppId(appId), null);
-  for (const { appId } of result?.ambiguous ?? []) gameIds.set(normalizeSteamAppId(appId), null);
-  for (const { appId, gameId } of result?.matched ?? []) {
+  const matches = new Map();
+  const unset = { gameId: null, matchMethod: null };
+  for (const appId of result?.unmatched ?? []) matches.set(normalizeSteamAppId(appId), unset);
+  for (const { appId } of result?.ambiguous ?? []) matches.set(normalizeSteamAppId(appId), unset);
+  for (const { appId, gameId, method } of result?.matched ?? []) {
     if (!mongoose.isObjectIdOrHexString(gameId)) throw new TypeError('Each matched gameId must be an ObjectId.');
-    gameIds.set(normalizeSteamAppId(appId), new mongoose.Types.ObjectId(String(gameId)));
+    if (method !== 'appId' && method !== 'title') throw new TypeError('Each matched method must be "appId" or "title".');
+    matches.set(normalizeSteamAppId(appId), { gameId: new mongoose.Types.ObjectId(String(gameId)), matchMethod: method });
   }
-  gameIds.delete(null);
-  if (gameIds.size === 0) return { matchedCount: 0, modifiedCount: 0 };
+  matches.delete(null);
+  if (matches.size === 0) return { matchedCount: 0, modifiedCount: 0 };
 
-  const ops = [...gameIds].map(([appId, gameId]) => ({
-    updateOne: { filter: { user, appId }, update: { $set: { gameId } } },
+  const ops = [...matches].map(([appId, match]) => ({
+    updateOne: { filter: { user, appId }, update: { $set: match } },
   }));
   const { matchedCount, modifiedCount } = await SteamLibrary.bulkWrite(ops, { ordered: false });
   return { matchedCount, modifiedCount };

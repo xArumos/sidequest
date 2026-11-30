@@ -21,6 +21,8 @@ const steamLibrarySchema = new mongoose.Schema({
     ref: 'Game',
     default: null,
   },
+  // How gameId was matched: on Steam app ID or on normalized title; null while unmatched.
+  matchMethod: { type: String, enum: ['appId', 'title', null], default: null },
   fetchedAt: { type: Date, required: true, default: Date.now },
 });
 

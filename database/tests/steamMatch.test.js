@@ -263,6 +263,8 @@ describe('Steam matcher', () => {
       }
       expect(await stored(user)).toEqual({ 620: id(g.portal), 292030: id(g.witcher), 1: null, 2: null });
       expect(await stored(other)).toEqual({ 620: null });
+      const methods = Object.fromEntries((await SteamLibrary.find({ user }).lean()).map(e => [e.appId, e.matchMethod]));
+      expect(methods).toEqual({ 620: 'appId', 292030: 'title', 1: null, 2: null });
     });
 
     it('is idempotent and keeps a stable gameId', async () => {
@@ -284,12 +286,14 @@ describe('Steam matcher', () => {
     });
 
     it('never creates entries and validates input', async () => {
-      await applySteamMatches(user, { matched: [{ appId: '999', gameId: g.portal._id }] });
+      await applySteamMatches(user, { matched: [{ appId: '999', gameId: g.portal._id, method: 'appId' }] });
       expect(await SteamLibrary.countDocuments({ user })).toBe(4);
       expect(await applySteamMatches(user, { matched: [], ambiguous: [], unmatched: [] }))
         .toEqual({ matchedCount: 0, modifiedCount: 0 });
       await expect(applySteamMatches('nope', { unmatched: ['1'] })).rejects.toThrow(TypeError);
       await expect(applySteamMatches(user, { matched: [{ appId: '1', gameId: 'x' }] })).rejects.toThrow(TypeError);
+      await expect(applySteamMatches(user, { matched: [{ appId: '1', gameId: g.portal._id, method: 'guess' }] }))
+        .rejects.toThrow(TypeError);
       await expect(matchSteamLibrary({ $ne: null })).rejects.toThrow(TypeError);
     });
   });

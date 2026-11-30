@@ -1,6 +1,7 @@
 const { Router } = require('express');
 const User = require('sidequest-database/models/User');
 const SteamLibrary = require('sidequest-database/models/SteamLibrary');
+const { matchSteamLibrary } = require('sidequest-database/steamMatch');
 const { HttpError, intParam, textParam } = require('./http');
 const { requireSteamApiKey } = require('./steamConfig');
 const { SteamApiError } = require('./steamApi');
@@ -29,6 +30,9 @@ function libraryItem(entry) {
     playtimeMinutes: entry.playtimeMinutes ?? 0,
     lastPlayedAt: entry.lastPlayedAt ?? null,
     iconUrl: entry.iconUrl ?? '',
+    // The matching SideQuest game (PBI-25), or null when none matched or several might.
+    gameId: entry.gameId ? String(entry.gameId) : null,
+    matchMethod: entry.gameId ? entry.matchMethod ?? null : null,
     fetchedAt: entry.fetchedAt,
   };
 }
@@ -118,7 +122,7 @@ function createSteamLibraryRouter({
               iconUrl: game.iconUrl,
               fetchedAt,
             },
-            $setOnInsert: { gameId: null },
+            $setOnInsert: { gameId: null, matchMethod: null },
           },
           upsert: true,
         },
@@ -126,6 +130,9 @@ function createSteamLibraryRouter({
     }
     // Games this sync didn't touch are no longer owned (refunded, removed or hidden).
     await SteamLibrary.deleteMany({ user: userId, fetchedAt: { $lt: fetchedAt } });
+    // Re-match the whole library, so games added to the catalog since the last
+    // sync get linked. At most two Game queries and one bulkWrite.
+    const matches = await matchSteamLibrary(userId);
 
     // If the user disconnected Steam while we waited on it, the purge already
     // ran, so drop what this sync just wrote rather than resurrecting it.
@@ -138,7 +145,7 @@ function createSteamLibraryRouter({
       throw notLinked();
     }
 
-    return res.json({ syncedAt: fetchedAt, gameCount: games.length });
+    return res.json({ syncedAt: fetchedAt, gameCount: games.length, matchedCount: matches.matched.length });
   });
 
   // The cached library. Never calls Steam.
@@ -150,8 +157,13 @@ function createSteamLibraryRouter({
     }
     const page = intParam(req.query, 'page', { fallback: 1, min: 1, max: 100000 });
     const limit = intParam(req.query, 'limit', { fallback: 20, min: 1, max: 100 });
+    const unmatched = textParam(req.query, 'unmatched', { max: 5 });
+    if (!['', '0', '1', 'false', 'true'].includes(unmatched)) {
+      throw new HttpError(400, 'INVALID_QUERY', 'unmatched must be 1 or 0.');
+    }
 
     const filter = { user: user._id };
+    if (unmatched === '1' || unmatched === 'true') filter.gameId = null;
     const [entries, total] = await Promise.all([
       SteamLibrary.find(filter).sort(SORTS[sort]).skip((page - 1) * limit).limit(limit).lean(),
       SteamLibrary.countDocuments(filter),
