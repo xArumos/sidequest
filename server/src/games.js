@@ -1,4 +1,5 @@
 const { Router } = require('express');
+const { igdbCoverUrl } = require('./igdbCover');
 const Review = require('sidequest-database/models/Review');
 const { findGames, topGames, getGameById, getGameFilters, countImportedGames, SORTS } = require('sidequest-database/games');
 const { HttpError, textParam, intParam, objectIdParam } = require('./http');
@@ -8,7 +9,7 @@ function gameSummary(game) {
     id: String(game._id),
     title: game.title,
     slug: game.slug ?? '',
-    coverUrl: game.coverUrl ?? '',
+    coverUrl: igdbCoverUrl(game.coverUrl) || igdbCoverUrl(game.cover?.image_id) || igdbCoverUrl(game.cover?.url),
     genres: game.genres ?? [],
     platforms: game.platforms ?? [],
     releaseDate: game.releaseDate ?? null,

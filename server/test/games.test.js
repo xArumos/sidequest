@@ -2,6 +2,7 @@ const { describe, test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const Game = require('sidequest-database/models/Game');
 const Review = require('sidequest-database/models/Review');
+const { backfillGameCovers } = require('../src/igdbImport');
 const { createGamesRouter } = require('../src/games');
 const { startApi } = require('./helpers/api');
 
@@ -18,7 +19,7 @@ describe('games API', () => {
     await api.reset();
     games = await Game.create([
       { title: 'Celeste', genres: ['Platform', 'Indie'], platforms: ['PC', 'Switch'], ratingAvg: 4.8, ratingCount: 5,
-        coverUrl: 'https://images.igdb.com/c.jpg', summary: 'Climb a mountain.', releaseDate: new Date('2018-01-25') },
+        coverUrl: 'https://images.igdb.com/igdb/image/upload/t_cover_big/co39vc.jpg', summary: 'Climb a mountain.', releaseDate: new Date('2018-01-25') },
       { title: 'Hades', genres: ['Roguelike', 'Indie'], platforms: ['PC'], ratingAvg: 4.9, ratingCount: 2 },
       { title: 'Halo', genres: ['Shooter'], platforms: ['Xbox'], ratingAvg: 3, ratingCount: 4 },
       { title: 'Untitled', genres: ['Shooter'], platforms: ['PC'] },
@@ -32,7 +33,7 @@ describe('games API', () => {
     assert.equal(response.status, 200);
     assert.deepEqual(titles(response), ['Celeste', 'Hades', 'Halo', 'Untitled']);
     assert.deepEqual(response.body.games[0], {
-      id: String(games[0]._id), title: 'Celeste', slug: '', coverUrl: 'https://images.igdb.com/c.jpg',
+      id: String(games[0]._id), title: 'Celeste', slug: '', coverUrl: 'https://images.igdb.com/igdb/image/upload/t_cover_big/co39vc.jpg',
       genres: ['Platform', 'Indie'], platforms: ['PC', 'Switch'], releaseDate: '2018-01-25T00:00:00.000Z',
       ratingAvg: 4.8, ratingCount: 5,
     });
@@ -52,6 +53,36 @@ describe('games API', () => {
     assert.deepEqual((await imported()).body, { importedTotal: 2 });
     await Game.deleteOne({ igdbId: 100 });
     assert.deepEqual((await imported()).body, { importedTotal: 1 });
+  });
+
+  test('cover repair audits by IGDB ID and updates only covers on existing game documents', async () => {
+    await Game.updateOne({ _id: games[0].id }, { igdbId: 100, coverUrl: 'co39vc' });
+    await Game.updateOne({ _id: games[1].id }, { igdbId: 101, coverUrl: 'missing' });
+    await Game.updateOne({ _id: games[2].id }, { igdbId: 102 });
+    const cover = 'https://images.igdb.com/igdb/image/upload/t_cover_big/co39vc.jpg';
+    const urls = [];
+    const client = { query: async (endpoint, query) => {
+      urls.push({ endpoint, query });
+      return [
+        ...(query.includes('100') ? [{ id: 100, cover: { image_id: 'co39vc' } }] : []),
+        ...(query.includes('101') ? [{ id: 101 }] : []),
+        { id: 999, cover: { image_id: 'unrelated' } },
+      ];
+    } };
+    const options = { client, games: Game, batchSize: 2 };
+    assert.equal((await api.request(`/games/${games[0].id}`)).body.game.coverUrl, cover);
+    assert.deepEqual(await backfillGameCovers({ ...options, dryRun: true }), {
+      checked: 3, withCover: 1, withoutCover: 1, notReturned: 1, planned: 1, updated: 0,
+    });
+    assert.equal(urls.length, 2);
+    assert.equal((await Game.findById(games[0].id)).coverUrl, 'co39vc');
+    assert.equal((await backfillGameCovers(options)).updated, 1);
+    const repaired = await Game.findById(games[0].id);
+    assert.equal(repaired.coverUrl, cover);
+    assert.equal(repaired.ratingCount, 5);
+    assert.equal((await Game.findById(games[1].id)).coverUrl, 'missing');
+    assert.equal(await Game.countDocuments(), 4);
+    assert.equal((await backfillGameCovers(options)).updated, 0);
   });
 
   test('searches, filters, and sorts together (TC-SORT-01, TC-SORT-03)', async () => {

@@ -189,7 +189,18 @@ Games come from [IGDB](https://api-docs.igdb.com/), which uses Twitch app creden
 npm run import:games -- --limit 500
 ```
 
-The import upserts by IGDB id, so re-running it refreshes titles, covers, genres, platforms, and Steam app IDs without touching stored ratings. Requests are throttled to IGDB's limit of 4 per second. Tests use `test/fixtures/igdb-games.json` and never call the live API.
+Run the commands from `server/`. The importer prints the selected MongoDB database name and the final count of stored IGDB records. The homepage reads that same count from `GET /api/games/catalog-summary`. Confirm the API and import command use the same database when checking the result.
+
+The import upserts by IGDB ID. Re-running it refreshes metadata and preserves game IDs, ratings, and relationships. If IGDB omits a cover, the import keeps the existing URL. Requests are spaced at IGDB’s four-per-second limit. Tests exercise the importer with fixtures.
+
+To inspect or repair covers for existing games, including titles outside the popular-games import query:
+
+```bash
+npm run import:games -- --covers-only --dry-run
+npm run import:games -- --covers-only
+```
+
+The first command reports how many existing IDs were checked, had cover data, had no cover data in the response, or were absent from the response. It also reports how many stored URLs differ. The second command applies only those cover changes and never inserts games. The report checks IGDB metadata. It does not test image delivery from the CDN.
 
 ## Steam Web API key
 

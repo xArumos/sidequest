@@ -1,11 +1,11 @@
-const COVER_URL = 'https://images.igdb.com/igdb/image/upload/t_cover_big';
+const { igdbCoverUrl } = require('./igdbCover');
 const MAX_PAGE_SIZE = 500;
 // Steam's id in IGDB's external game sources. IGDB is replacing `category` with
 // `external_game_source`, so accept either field.
 const STEAM_SOURCE = 1;
 
 const FIELDS = [
-  'name', 'slug', 'summary', 'first_release_date', 'cover.image_id', 'genres.name', 'platforms.name',
+  'name', 'slug', 'summary', 'first_release_date', 'cover.image_id', 'cover.url', 'genres.name', 'platforms.name',
   'external_games.uid', 'external_games.category', 'external_games.external_game_source',
 ];
 
@@ -22,7 +22,7 @@ function mapIgdbGame(raw) {
     title: raw.name,
     slug: raw.slug,
     summary: raw.summary || '',
-    coverUrl: raw.cover?.image_id ? `${COVER_URL}/${raw.cover.image_id}.jpg` : '',
+    coverUrl: igdbCoverUrl(raw.cover?.image_id) || igdbCoverUrl(raw.cover?.url),
     genres: (raw.genres || []).map(genre => genre.name),
     platforms: (raw.platforms || []).map(platform => platform.name),
     steamAppIds: [...new Set((raw.external_games || []).filter(isSteam).map(external => external.uid).filter(Boolean))],
@@ -36,12 +36,22 @@ function mapIgdbGame(raw) {
 async function importGames({ client, games, limit, log = () => {} }) {
   if (!Number.isInteger(limit) || limit < 1) throw new Error('limit must be a positive integer.');
   let imported = 0;
+  const seen = new Set();
   for (let offset = 0; offset < limit; offset += MAX_PAGE_SIZE) {
     const page = await client.query('games', popularGamesQuery({ limit: Math.min(MAX_PAGE_SIZE, limit - offset), offset }));
-    const valid = page.filter(raw => Number.isInteger(raw.id) && typeof raw.name === 'string' && raw.name.trim());
+    if (!Array.isArray(page)) throw new Error('IGDB returned an invalid games response.');
+    const valid = [];
+    for (const raw of page) {
+      if (!Number.isSafeInteger(raw.id) || raw.id <= 0 || seen.has(raw.id)
+        || typeof raw.name !== 'string' || !raw.name.trim()) continue;
+      seen.add(raw.id);
+      valid.push(raw);
+    }
     if (valid.length) {
       await games.bulkWrite(valid.map(raw => {
         const game = mapIgdbGame(raw);
+        // Sparse IGDB responses must not erase a previously stored cover.
+        if (!game.coverUrl) delete game.coverUrl;
         return { updateOne: { filter: { igdbId: game.igdbId }, update: { $set: game }, upsert: true } };
       }), { ordered: false });
     }
@@ -52,4 +62,59 @@ async function importGames({ client, games, limit, log = () => {} }) {
   return imported;
 }
 
-module.exports = { importGames, mapIgdbGame, popularGamesQuery };
+async function backfillGameCovers({ client, games, dryRun = false, batchSize = 100 }) {
+  if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > MAX_PAGE_SIZE) {
+    throw new Error('Cover batch size must be between 1 and 500.');
+  }
+  const stats = { checked: 0, withCover: 0, withoutCover: 0, notReturned: 0, planned: 0, updated: 0 };
+
+  async function repairBatch(batch) {
+    const ids = batch.map(game => game.igdbId);
+    const rows = await client.query('games',
+      `fields cover.image_id,cover.url; where id = (${ids.join(',')}); limit ${ids.length};`);
+    if (!Array.isArray(rows)) throw new Error('IGDB returned an invalid cover response.');
+    const covers = new Map(rows.map(raw => [
+      raw.id, igdbCoverUrl(raw.cover?.image_id) || igdbCoverUrl(raw.cover?.url),
+    ]));
+    const operations = [];
+    for (const game of batch) {
+      stats.checked += 1;
+      if (!covers.has(game.igdbId)) {
+        stats.notReturned += 1;
+        continue;
+      }
+      const coverUrl = covers.get(game.igdbId);
+      if (!coverUrl) {
+        stats.withoutCover += 1;
+        continue;
+      }
+      stats.withCover += 1;
+      if (game.coverUrl === coverUrl) continue;
+      operations.push({ updateOne: {
+        filter: { _id: game._id, igdbId: game.igdbId, coverUrl: game.coverUrl ?? null },
+        update: { $set: { coverUrl } },
+        timestamps: false,
+      } });
+    }
+    stats.planned += operations.length;
+    if (!dryRun && operations.length) {
+      const result = await games.bulkWrite(operations, { ordered: false });
+      stats.updated += result.modifiedCount;
+    }
+  }
+
+  let batch = [];
+  const records = games.find({ igdbId: { $gt: 0 } }).select('igdbId coverUrl').lean().cursor();
+  for await (const game of records) {
+    if (!Number.isSafeInteger(game.igdbId)) continue;
+    batch.push(game);
+    if (batch.length === batchSize) {
+      await repairBatch(batch);
+      batch = [];
+    }
+  }
+  if (batch.length) await repairBatch(batch);
+  return stats;
+}
+
+module.exports = { backfillGameCovers, importGames, mapIgdbGame, popularGamesQuery };

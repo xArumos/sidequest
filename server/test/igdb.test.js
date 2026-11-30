@@ -1,5 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { igdbCoverUrl } = require('../src/igdbCover');
 const { createIgdbClient } = require('../src/igdb');
 const { importGames, mapIgdbGame, popularGamesQuery } = require('../src/igdbImport');
 const fixture = require('./fixtures/igdb-games.json');
@@ -14,7 +15,7 @@ function fakeTwitch({ tokens = [{ access_token: 'token-1', expires_in: 3600 }], 
       return body ? Response.json(body) : new Response('', { status: 400 });
     }
     const next = api.shift() ?? { status: 200, body: [] };
-    return Response.json(next.body ?? {}, { status: next.status });
+    return Response.json(next.body ?? {}, { status: next.status, headers: next.headers });
   };
   return { fetch, calls, apiCalls: () => calls.filter(call => call.url.startsWith('https://api.igdb.com/')) };
 }
@@ -143,4 +144,36 @@ test('import pages through results 500 at a time and stops at a short page', asy
 
 test('import rejects an invalid limit', async () => {
   await assert.rejects(importGames({ client: {}, games: fakeGames(), limit: 0 }), /positive integer/);
+});
+
+test('normalizes bare IDs and full IGDB URLs to one HTTPS portrait URL', () => {
+  const expected = 'https://images.igdb.com/igdb/image/upload/t_cover_big/co39vc.jpg';
+  for (const raw of ['co39vc', '//images.igdb.com/igdb/image/upload/t_thumb/co39vc.jpg',
+    'http://images.igdb.com/igdb/image/upload/t_cover_small/co39vc.png', expected]) {
+    assert.equal(igdbCoverUrl(raw), expected);
+  }
+  assert.equal(mapIgdbGame({ cover: { url: expected } }).coverUrl, expected);
+  for (const raw of ['', null, 'https://example.com/co39vc.jpg', expected.replace('/co39vc', '/t_thumb/co39vc')]) {
+    assert.equal(igdbCoverUrl(raw), '');
+  }
+});
+
+test('preserves stored artwork when IGDB returns sparse data and skips duplicate IDs', async () => {
+  const games = fakeGames();
+  const client = { query: async () => [fixture[2], fixture[2], { ...fixture[2], id: 0 }] };
+  assert.equal(await importGames({ client, games, limit: 10 }), 1);
+  const { updateOne } = games.writes[0].ops[0];
+  assert.equal(Object.hasOwn(updateOne.update.$set, 'coverUrl'), false);
+});
+
+test('waits for a short IGDB rate limit and retries once', async () => {
+  const time = clock();
+  const twitch = fakeTwitch({ api: [
+    { status: 429, headers: { 'Retry-After': '2' } },
+    { status: 200, body: [{ id: 1 }] },
+  ] });
+  const client = createIgdbClient({ clientId: 'id', clientSecret: 'secret', fetch: twitch.fetch, ...time });
+  assert.deepEqual(await client.query('games', 'q'), [{ id: 1 }]);
+  assert.equal(time.now(), 2000);
+  assert.equal(twitch.apiCalls().length, 2);
 });
