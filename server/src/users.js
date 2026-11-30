@@ -73,8 +73,9 @@ function publicProfile(user) {
   };
 }
 
-async function findUser(id) {
-  const user = await User.findById(objectIdParam(id, 'user id')).lean();
+// `select` adds hidden fields, for example '+steamId'.
+async function findUser(id, select) {
+  const user = await User.findById(objectIdParam(id, 'user id')).select(select).lean();
   if (!user) throw new HttpError(404, 'USER_NOT_FOUND', 'User not found.');
   return user;
 }

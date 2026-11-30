@@ -3,9 +3,11 @@ const User = require('sidequest-database/models/User');
 const SteamLibrary = require('sidequest-database/models/SteamLibrary');
 const SteamAchievements = require('sidequest-database/models/SteamAchievements');
 const { matchSteamLibrary } = require('sidequest-database/steamMatch');
-const { HttpError, intParam, textParam } = require('./http');
-const { requireSteamApiKey } = require('./steamConfig');
+const { HttpError, intParam, textParam, objectIdParam } = require('./http');
+const { requireSteamApiKey, isSteamEnabled } = require('./steamConfig');
 const { SteamApiError } = require('./steamApi');
+const { findUser } = require('./users');
+const { assertCanViewActivity } = require('./visibility');
 
 // Steam library routes (PBI-24), mounted beside the linking router at /api/steam.
 // Steam code stays isolated here: nothing outside Steam features depends on it,
@@ -96,20 +98,16 @@ function sendPrivateProfile(res, privacy) {
 
 const notLinked = () => new HttpError(409, 'STEAM_NOT_LINKED', 'Link a Steam account first.');
 
-/**
- * @param {object} options
- * @param {Function} options.requireAuth
- * @param {{ enabled: boolean, apiKey?: string }} options.steamConfig config.steam
- * @param {{ getOwnedGames: Function }|null} options.steamApi from createSteamApi(); null when Steam is disabled
- * @param {number} [options.cooldownMs] minimum time between a user's syncs
- * @param {() => Date} [options.now]
- */
-function createSteamLibraryRouter({
-  requireAuth, steamConfig, steamApi, cooldownMs = SYNC_COOLDOWN_MS, achievementsTtlMs = ACHIEVEMENTS_TTL_MS,
-  schemaTtlMs = SCHEMA_TTL_MS, now = () => new Date(), logger = console,
+// Achievement progress for one user and owned game, shared by
+// GET /api/steam/achievements/:appId and GET /api/users/:id/games/:gameId/achievements
+// so both use the same caches. Build it once per app: the schema cache lives here.
+//
+// Progress is cached per user and game in SteamAchievements for `achievementsTtlMs`;
+// schemas are cached in memory per app for `schemaTtlMs`.
+function createSteamAchievements({
+  steamApi, achievementsTtlMs = ACHIEVEMENTS_TTL_MS, schemaTtlMs = SCHEMA_TTL_MS,
+  now = () => new Date(), logger = console,
 }) {
-  const router = Router();
-  const steamEnabled = requireSteamApiKey(steamConfig);
   const schemas = new Map(); // appId → { achievements: Array|null, expiresAt: number }
 
   // The app's achievement schema, or null when it has none or Steam failed.
@@ -144,6 +142,64 @@ function createSteamLibraryRouter({
       throw error;
     }
   }
+
+  /**
+   * The achievementsView() body for `user` (a lean User with `_id` and `steamId`)
+   * on `appId`, which the caller has checked is in their synced library.
+   * Expired progress is refreshed from Steam; if that fails with an outage, rate
+   * limit or bad key, the expired copy is served with `stale: true`.
+   * @throws {SteamApiError} when Steam fails and nothing usable is cached
+   * @throws {HttpError} 409 STEAM_NOT_LINKED if Steam was disconnected meanwhile
+   */
+  async function load(user, appId) {
+    let cached = await SteamAchievements.findOne({ user: user._id, appId }).lean();
+    let stale = false;
+    if (!cached || now() - cached.fetchedAt >= achievementsTtlMs) {
+      try {
+        const progress = await fetchProgress(user.steamId, appId);
+        cached = await SteamAchievements.findOneAndUpdate(
+          { user: user._id, appId },
+          { $set: { ...progress, fetchedAt: now() } },
+          { upsert: true, returnDocument: 'after' },
+        ).lean();
+        // As with sync: if Steam was disconnected meanwhile, don't resurrect the cache.
+        if (!await User.exists({ _id: user._id, steamId: user.steamId })) {
+          await SteamAchievements.deleteMany({ user: user._id });
+          throw notLinked();
+        }
+      } catch (error) {
+        if (!(error instanceof SteamApiError)) throw error;
+        if (!cached || !SERVES_STALE.has(error.code)) throw error;
+        if (error.code === 'STEAM_BAD_KEY') logger.error('Steam rejected the configured API key:', error.message);
+        stale = true;
+      }
+    }
+
+    const schema = cached.total > 0 ? await achievementSchema(appId) : null;
+    return achievementsView(cached, schema, stale);
+  }
+
+  return { load };
+}
+
+/**
+ * @param {object} options
+ * @param {Function} options.requireAuth
+ * @param {{ enabled: boolean, apiKey?: string }} options.steamConfig config.steam
+ * @param {{ getOwnedGames: Function }|null} options.steamApi from createSteamApi(); null when Steam is disabled
+ * @param {number} [options.cooldownMs] minimum time between a user's syncs
+ * @param {() => Date} [options.now]
+ * @param {{ load: Function }} [options.achievements] from createSteamAchievements(); share one
+ *   with createUserAchievementsRouter so both use the same caches
+ */
+function createSteamLibraryRouter({
+  requireAuth, steamConfig, steamApi, cooldownMs = SYNC_COOLDOWN_MS, achievementsTtlMs = ACHIEVEMENTS_TTL_MS,
+  schemaTtlMs = SCHEMA_TTL_MS, now = () => new Date(), logger = console,
+  achievements = createSteamAchievements({ steamApi, achievementsTtlMs, schemaTtlMs, now, logger }),
+}) {
+  const router = Router();
+  const steamEnabled = requireSteamApiKey(steamConfig);
+
 
   async function linkedUser(userId) {
     const user = await User.findById(userId).select('+steamId +steamSyncStartedAt +steamSyncedAt +steamPrivacyIssue').lean();
@@ -304,34 +360,69 @@ function createSteamLibraryRouter({
       throw new HttpError(404, 'STEAM_GAME_NOT_OWNED', 'This game is not in your synced Steam library.');
     }
 
-    let cached = await SteamAchievements.findOne({ user: user._id, appId }).lean();
-    let stale = false;
-    if (!cached || now() - cached.fetchedAt >= achievementsTtlMs) {
-      try {
-        const progress = await fetchProgress(user.steamId, appId);
-        cached = await SteamAchievements.findOneAndUpdate(
-          { user: user._id, appId },
-          { $set: { ...progress, fetchedAt: now() } },
-          { upsert: true, returnDocument: 'after' },
-        ).lean();
-        // As with sync: if Steam was disconnected meanwhile, don't resurrect the cache.
-        if (!await User.exists({ _id: user._id, steamId: user.steamId })) {
-          await SteamAchievements.deleteMany({ user: user._id });
-          throw notLinked();
-        }
-      } catch (error) {
-        if (!(error instanceof SteamApiError)) throw error;
-        if (!cached || !SERVES_STALE.has(error.code)) return sendSteamError(res, error);
-        if (error.code === 'STEAM_BAD_KEY') logger.error('Steam rejected the configured API key:', error.message);
-        stale = true;
-      }
+    let body;
+    try {
+      body = await achievements.load(user, appId);
+    } catch (error) {
+      if (error instanceof SteamApiError) return sendSteamError(res, error);
+      throw error;
     }
-
-    const schema = cached.total > 0 ? await achievementSchema(appId) : null;
-    res.json(achievementsView(cached, schema, stale));
+    res.json(body);
   });
 
   return router;
 }
 
-module.exports = { createSteamLibraryRouter, SYNC_COOLDOWN_MS, ACHIEVEMENTS_TTL_MS, SCHEMA_TTL_MS, SCHEMA_RETRY_MS };
+/**
+ * GET /users/:id/games/:gameId/achievements (#51, PBI-26): a user's achievement
+ * progress keyed by SideQuest game, for game pages and profiles. Mount at /api.
+ *
+ * Public, but behind the owner's activity visibility (403 ACTIVITY_PRIVATE).
+ * Answers `{ achievements: null }` instead of an error whenever there is nothing
+ * to show: Steam is not configured, the owner has not linked Steam, their last
+ * sync found the Steam profile private, or no game in their synced library is
+ * matched to this game. If Steam fails and nothing is cached it answers
+ * `{ achievements: null, unavailable: true }`, so a game page never breaks
+ * because of Steam.
+ * @param {object} options
+ * @param {{ enabled: boolean, apiKey?: string }} options.steamConfig
+ * @param {object|null} options.steamApi
+ * @param {{ load: Function }} [options.achievements] shared with createSteamLibraryRouter
+ */
+function createUserAchievementsRouter({
+  steamConfig, steamApi, logger = console,
+  achievements = createSteamAchievements({ steamApi, logger }),
+}) {
+  const router = Router();
+  const enabled = isSteamEnabled(steamConfig) && Boolean(steamApi);
+
+  router.get('/users/:id/games/:gameId/achievements', async (req, res) => {
+    const gameId = objectIdParam(req.params.gameId, 'game id');
+    const owner = await findUser(req.params.id, '+steamId +steamPrivacyIssue');
+    await assertCanViewActivity(req.session?.userId, owner);
+    if (!enabled || !owner.steamId || owner.steamPrivacyIssue) return res.json({ achievements: null });
+
+    // Several Steam apps can match one game (editions, re-releases): show the most played.
+    const entry = await SteamLibrary.findOne({ user: owner._id, gameId })
+      .sort({ playtimeMinutes: -1, appId: 1 }).select('appId').lean();
+    if (!entry) return res.json({ achievements: null });
+
+    try {
+      return res.json({ achievements: await achievements.load(owner, entry.appId) });
+    } catch (error) {
+      // Disconnected while we fetched: the same as never linked.
+      if (error instanceof HttpError && error.code === 'STEAM_NOT_LINKED') return res.json({ achievements: null });
+      if (!(error instanceof SteamApiError)) throw error;
+      // Steam now says the profile is private: the owner hid it, so show nothing.
+      if (error.code === 'STEAM_PROFILE_PRIVATE') return res.json({ achievements: null });
+      if (error.code === 'STEAM_BAD_KEY') logger.error('Steam rejected the configured API key:', error.message);
+      return res.json({ achievements: null, unavailable: true });
+    }
+  });
+
+  return router;
+}
+
+module.exports = {
+  createSteamLibraryRouter, createUserAchievementsRouter, createSteamAchievements, SYNC_COOLDOWN_MS, ACHIEVEMENTS_TTL_MS, SCHEMA_TTL_MS, SCHEMA_RETRY_MS,
+};
