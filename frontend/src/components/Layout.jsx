@@ -53,6 +53,7 @@ export default function Layout({ isAuthenticated, onLogout, busy, children }) {
           <Link to="/games">Discover</Link>
           <Link to="/profile">Profile</Link>
           <Link to="/rankings">Rankings</Link>
+          <Link to="/community-guidelines">Community Guidelines</Link>
         </div>
       </footer>
     </div>
