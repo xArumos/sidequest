@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { vi } from 'vitest'
@@ -310,4 +310,37 @@ it('shows the saved profile name and bio when restoring an existing session', as
   expect(await screen.findByRole('heading', { name: 'Saved Player' })).toBeInTheDocument()
   expect(screen.getByText('Saved in my profile.')).toBeInTheDocument()
   expect(screen.getByText(user.email)).toBeInTheDocument()
+})
+
+it('renders all seven Community Guidelines sections directly for signed-out visitors', async () => {
+  visit('/community-guidelines')
+  expect(await screen.findByRole('heading', { name: 'Community Guidelines', level: 1 })).toBeInTheDocument()
+  const main = within(screen.getByRole('main'))
+  expect(main.getAllByRole('heading', { level: 2 }).map(heading => heading.textContent)).toEqual([
+    'Respect Other Users',
+    'Keep Reviews Relevant',
+    'No Spam or Advertising',
+    'No Inappropriate Content',
+    'Honest Reviews',
+    'Fair Developer Moderation',
+    'Respect User Privacy',
+  ])
+  expect(main.getByText(/must not remove reviews simply because/)).toHaveTextContent('low ratings')
+  expect(main.getByText(/developer identity is self-declared/i)).toBeInTheDocument()
+})
+
+it('navigates to the guidelines from the shared footer', async () => {
+  visit('/')
+  const footer = within(screen.getByRole('contentinfo'))
+  await userEvent.click(footer.getByRole('link', { name: 'Community Guidelines' }))
+  expect(await screen.findByRole('heading', { name: 'Community Guidelines' })).toBeInTheDocument()
+})
+
+it('links registration to the public guidelines without adding a consent field', async () => {
+  visit('/register')
+  await screen.findByRole('button', { name: 'Create account' })
+  const main = within(screen.getByRole('main'))
+  expect(main.queryByRole('checkbox')).not.toBeInTheDocument()
+  await userEvent.click(main.getByRole('link', { name: 'Community Guidelines' }))
+  expect(await screen.findByRole('heading', { name: 'Community Guidelines' })).toBeInTheDocument()
 })
