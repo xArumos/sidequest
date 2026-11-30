@@ -47,10 +47,15 @@ export const api = {
   saveLog: (gameId, changes) => request(`/games/${id(gameId)}/log`, { method: 'POST', body: changes }),
   deleteLog: logId => request(`/logs/${id(logId)}`, { method: 'DELETE' }),
   myLogs: ({ status, page, limit } = {}, signal) => request(`/me/logs${query({ status, page, limit })}`, { signal }),
+  myProfile: signal => request('/me/profile', { signal }),
+  updateProfile: changes => request('/me/profile', { method: 'PATCH', body: changes }),
   wishlistVisibility: signal => request('/me/wishlist-visibility', { signal }),
   setWishlistVisibility: wishlistVisibility =>
     request('/me/wishlist-visibility', { method: 'PATCH', body: { wishlistVisibility } }),
   user: (userId, signal) => request(`/users/${id(userId)}`, { signal }),
   userLogs: (userId, { page, limit } = {}, signal) => request(`/users/${id(userId)}/logs${query({ page, limit })}`, { signal }),
   userWishlist: (userId, { page, limit } = {}, signal) => request(`/users/${id(userId)}/wishlist${query({ page, limit })}`, { signal }),
+  steamConnection: signal => request('/steam', { signal }),
+  steamConnectUrl: `${baseUrl}/api/steam/connect`,
+  disconnectSteam: () => request('/steam', { method: 'DELETE' }),
 }
