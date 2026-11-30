@@ -2,7 +2,7 @@ import { defineConfig } from '@playwright/test'
 
 export default defineConfig({
   testDir: './e2e',
-  testMatch: 'frontend.spec.js',
+  testMatch: ['frontend.spec.js', 'a11y.spec.js', 'keyboard.spec.js'],
   // Full-stack specs need the real API; they run from playwright.e2e.config.js.
   testIgnore: 'real/**',
   fullyParallel: true,

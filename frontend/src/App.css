@@ -302,8 +302,10 @@ button {
   text-decoration: none;
 }
 
+/* Both stops keep white text above 4.5:1 (5.5:1 and 5:1); the old #7c6ef6 to #5f9bff
+   gradient fell to 2.8:1 (#80). */
 .primary-button {
-  background: linear-gradient(135deg, #7c6ef6, #5f9bff);
+  background: linear-gradient(135deg, #6153e0, #3a6ad8);
   color: white;
 }
 
@@ -422,6 +424,12 @@ button:hover {
   text-decoration: none;
 }
 
+/* A link inside a sentence needs more than colour to stand out from the text (#80). */
+.auth-switch a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .game-detail-hero {
   display: grid;
   grid-template-columns: 300px 1fr;
@@ -534,7 +542,7 @@ button:hover {
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: linear-gradient(135deg, #7c6ef6, #5f9bff);
+  background: linear-gradient(135deg, #6153e0, #3a6ad8);
   color: white;
   font-weight: 700;
 }

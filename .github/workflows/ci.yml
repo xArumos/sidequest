@@ -82,7 +82,17 @@ jobs:
         working-directory: frontend
         run: npm run test:e2e:install
 
+      # Mocked-API browser specs: layout, axe accessibility scans of every route
+      # (fails on serious or critical violations) and keyboard-only flows (#80, #81).
+      - name: Run mocked browser tests
+        working-directory: frontend
+        run: npm run test:browser -- --reporter=list
+        env:
+          VITE_GOOGLE_CLIENT_ID: ''
+          GOOGLE_CLIENT_ID: ''
+
       - name: Run end-to-end tests
+        if: ${{ !cancelled() }}
         working-directory: frontend
         run: npm run test:e2e
 

@@ -18,11 +18,11 @@ function QuickLog({ game, library, onError }) {
   return <>
     {status && <span className="tag steam-log-status">{STATUS_TEXT[status] ?? status}</span>}
     <button type="button" className="secondary-button" disabled={busy || status === 'played'}
-      aria-label={`Mark ${name} as played`} onClick={() => setStatus('played')}>
+      aria-label={`Mark as played: ${name}`} onClick={() => setStatus('played')}>
       Mark as played
     </button>
     <button type="button" className="secondary-button" disabled={busy || status === 'backlog'}
-      aria-label={`Add ${name} to backlog`} onClick={() => setStatus('backlog')}>
+      aria-label={`Add to backlog: ${name}`} onClick={() => setStatus('backlog')}>
       Add to backlog
     </button>
   </>
