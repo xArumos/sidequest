@@ -26,9 +26,15 @@ const request = {
   id: 'synthetic-request', status: 'pending', justification: 'Synthetic level designer.', requestedAt: '2026-11-01T00:00:00.000Z',
   decidedAt: null, decidedBy: null, user: other, game: { id: hades.id, title: hades.title },
 }
+const steamAccount = { steamId: '76561190000000000', personaName: 'Synthetic Steam Player', avatarUrl: '', profileUrl: '' }
+const steamGames = [
+  { appId: 1, name: celeste.title, gameId: celeste.id, playtimeMinutes: 0, lastPlayedAt: null, iconUrl: '' },
+  { appId: 2, name: 'Unmatched Synthetic App', gameId: null, playtimeMinutes: 95, lastPlayedAt: '2026-10-01T00:00:00.000Z', iconUrl: '' },
+]
 const listOf = (key, items) => ({ [key]: items, total: items.length, page: 1, pages: items.length ? 1 : 0 })
 
-export async function mockApi(page, { signedIn = false } = {}) {
+// `steam: true` links a synthetic Steam account with two owned games.
+export async function mockApi(page, { signedIn = false, steam = false } = {}) {
   const state = { signedIn, logs: new Map([[hades.id, { id: 'log-hades', game: hades.id, status: 'backlog', rating: null, text: '' }]]), removed: false }
   const logFor = gameId => state.logs.get(gameId) ?? null
   const myLogs = status => [...state.logs.values()]
@@ -99,8 +105,8 @@ export async function mockApi(page, { signedIn = false } = {}) {
     if (path.startsWith('/dev/reviews/') && method === 'DELETE') { state.removed = true; return json({ review: { id: review.id } }) }
     if (path === '/admin/developer-requests') return signedInOnly(listOf('requests', [request]))
 
-    if (path === '/steam') return signedInOnly({ steamId: null })
-    if (path === '/steam/library') return signedInOnly({ ...listOf('games', []), syncedAt: null })
+    if (path === '/steam') return signedInOnly(steam ? steamAccount : { steamId: null })
+    if (path === '/steam/library') return signedInOnly({ ...listOf('games', steam ? steamGames : []), syncedAt: steam ? '2026-11-01T00:00:00.000Z' : null })
 
     return error(404, 'NOT_FOUND', `No synthetic response for ${method} ${url.pathname}`)
   })
@@ -117,10 +123,13 @@ export const routes = [
   { path: `/games/${celeste.id}`, name: 'game detail' },
   { path: '/rankings', name: 'rankings' },
   { path: `/users/${other.id}`, name: 'user profile' },
+  { path: `/users/${other.id}/followers`, name: 'followers' },
+  { path: `/users/${other.id}/following`, name: 'following' },
   { path: '/profile', name: 'profile', signedIn: true },
   { path: '/profile/edit', name: 'edit profile', signedIn: true },
   { path: '/wishlist', name: 'wishlist', signedIn: true },
   { path: '/backlog', name: 'backlog', signedIn: true },
+  { path: '/steam', name: 'Steam library', signedIn: true, steam: true },
   { path: '/dev', name: 'developer reviews', signedIn: true },
   { path: '/admin', name: 'admin', signedIn: true },
   { path: '/no-such-page', name: 'not found' },

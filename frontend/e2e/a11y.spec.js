@@ -54,7 +54,7 @@ for (const signedIn of [false, true]) {
     // /login and /register end on /profile; the scan covers wherever the route lands.
     for (const route of routes) {
       test(`[TC-A11Y-AXE] ${route.name} (${route.path}) has no serious or critical violations`, async ({ page }, testInfo) => {
-        await mockApi(page, { signedIn })
+        await mockApi(page, { signedIn, steam: route.steam })
         await page.goto(route.path)
         await scan(page, testInfo)
       })

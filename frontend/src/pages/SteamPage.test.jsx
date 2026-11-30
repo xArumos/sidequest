@@ -46,16 +46,16 @@ it('[TC-STEAM-04] offers quick-log actions only for games in the catalog', async
   visit()
   const items = await screen.findAllByRole('listitem')
   expect(items).toHaveLength(3)
-  expect(within(items[0]).getByRole('button', { name: 'Mark Hades as played' })).toBeEnabled()
-  expect(within(items[0]).getByRole('button', { name: 'Add Hades to backlog' })).toBeEnabled()
-  expect(within(items[2]).queryByRole('button', { name: /as played|to backlog/ })).toBeNull()
+  expect(within(items[0]).getByRole('button', { name: 'Mark as played: Hades' })).toBeEnabled()
+  expect(within(items[0]).getByRole('button', { name: 'Add to backlog: Hades' })).toBeEnabled()
+  expect(within(items[2]).queryByRole('button', { name: /Mark as played|Add to backlog/ })).toBeNull()
 })
 
 it('[TC-STEAM-04] marks a game played and adds one to the backlog through the library', async () => {
   const { user, library } = visit()
-  await user.click(await screen.findByRole('button', { name: 'Mark Hades as played' }))
+  await user.click(await screen.findByRole('button', { name: 'Mark as played: Hades' }))
   expect(library.setStatus).toHaveBeenCalledWith('game-hades', 'played')
-  await user.click(screen.getByRole('button', { name: 'Add Portal to backlog' }))
+  await user.click(screen.getByRole('button', { name: 'Add to backlog: Portal' }))
   expect(library.setStatus).toHaveBeenCalledWith('game-portal', 'backlog')
 })
 
@@ -63,17 +63,17 @@ it('[TC-STEAM-04] shows the current status and disables actions while a write is
   visit(fakeLibrary({ statuses: { 'game-hades': 'played', 'game-portal': 'backlog' }, pending: { 'game-portal': true } }))
   const hadesRow = await rowFor('Hades')
   expect(hadesRow).toHaveTextContent('Played')
-  expect(within(hadesRow).getByRole('button', { name: 'Mark Hades as played' })).toBeDisabled()
-  expect(within(hadesRow).getByRole('button', { name: 'Add Hades to backlog' })).toBeEnabled()
+  expect(within(hadesRow).getByRole('button', { name: 'Mark as played: Hades' })).toBeDisabled()
+  expect(within(hadesRow).getByRole('button', { name: 'Add to backlog: Hades' })).toBeEnabled()
   const portalRow = await rowFor('Portal')
   expect(portalRow).toHaveTextContent('In your backlog')
-  for (const button of within(portalRow).getAllByRole('button', { name: /as played|to backlog/ })) expect(button).toBeDisabled()
+  for (const button of within(portalRow).getAllByRole('button', { name: /Mark as played|Add to backlog/ })) expect(button).toBeDisabled()
 })
 
 it('[TC-STEAM-02] reports a failed quick-log write', async () => {
   const setStatus = vi.fn(async () => { throw new Error('Could not save.') })
   const { user, onError } = visit(fakeLibrary({ setStatus }))
-  await user.click(await screen.findByRole('button', { name: 'Add Hades to backlog' }))
+  await user.click(await screen.findByRole('button', { name: 'Add to backlog: Hades' }))
   await waitFor(() => expect(onError).toHaveBeenCalledWith('Could not save.'))
 })
 
