@@ -1,0 +1,19 @@
+# Developer account frontend
+
+This is a frontend follow-up to [PR #105](https://github.com/xArumos/sidequest/pull/105), which introduces game-specific access requests, moderation, and admin approval. Keep this follow-up stacked on `feature/developer-reviews` for review. Coordinate the role rollout before merging the follow-up so existing approved claims retain access through an intentional migration.
+
+| Workflow | Frontend behavior | Integration dependency |
+| --- | --- | --- |
+| Email/password registration | Regular User is the default. Game Developer reveals a required certification and the self-declaration disclaimer. Regular registration sends the existing username, email, and password payload. Developer selection stops before sending a request and explains that registration is unavailable. | [#117](https://github.com/xArumos/sidequest/issues/117) must define and validate developer registration and return the persisted role. |
+| Google authentication | Existing SDK and credential exchange continue unchanged. Account type is read from the authenticated account returned by the server. | [#118](https://github.com/xArumos/sidequest/issues/118) must expose persisted first-login eligibility and the authenticated role-selection operation before the frontend can show onboarding. |
+| Profile and developer reviews | A backend-returned `user.role === 'developer'` enables the dashboard and developer navigation. Signed-out users, regular users, and sessions with missing or invalid roles have regular permissions. The approved games list controls which game reviews can be moderated. | #117 must expose the role through registration, login and session restore and enforce it on developer APIs. |
+| Claim a game | A confirmed request sends `{ justification }` to `POST /api/games/:id/developer-requests`. `GET /api/games/:id/developer-requests/me` supplies status. Duplicate requests refresh status. `GET /api/dev/games` supplies approved claims for the dashboard. Approval grants game access only. | PR #105 and existing [#69](https://github.com/xArumos/sidequest/issues/69)–[#71](https://github.com/xArumos/sidequest/issues/71), plus the role guard in #117. |
+| Moderate reviews | The game page and existing `/dev` page share a confirmation dialog and limited moderation reasons. `DELETE /api/dev/reviews/:reviewId` receives `{ reason }`. After the API confirms removal, the frontend reloads the affected reviews. The game page also refreshes the rating summary and the viewer’s review. | PR #105 and [#72](https://github.com/xArumos/sidequest/issues/72) supply game-specific authorization, soft removal, moderator/reason/timestamp metadata, and public query filtering. #117 adds account-role enforcement. |
+
+The frontend uses the existing authenticated API client. It does not persist roles locally. Developer certification describes a self-declaration, and game approval is permission to act on a particular title. The backend must independently authorize each claim and moderation request.
+
+## Verification
+
+- Vitest covers regular registration, certification, backend registration errors, authentication and logout, role fallbacks, profile status, claim requests and duplicates, claim denial, and review permissions and failures. Existing author edit/delete controls are covered by the regression suite.
+- Chrome with Playwright exercises native dialogs, Escape and focus return, role selection by keyboard, and responsive UI with mocked API responses. [Registration screenshot](testing/artifacts/developer-registration-mobile.png) · [Moderation screenshot](testing/artifacts/developer-moderation-mobile.png)
+- Live developer sign-up, live Google role onboarding, and an end-to-end role → claim → moderation workflow are blocked by the persistent-role APIs and review of PR #105. Browser fixture success verifies frontend behavior.
