@@ -4,6 +4,7 @@ const { readConfig } = require('./config');
 const { createAuthRouter, requireAuth } = require('./auth');
 const { createSessionMiddleware, createSessionRevoker, authNotConfigured } = require('./session');
 const { createApiRouters } = require('./routes');
+const { createSteamApi } = require('./steamApi');
 const { createGoogleVerifier } = require('./google');
 const { MongoStore } = require('connect-mongo');
 const { assertUserIndexes } = require('./user-indexes');
@@ -26,6 +27,8 @@ async function main() {
     await assertUserIndexes(User.collection);
     await User.createIndexes();
     const store = MongoStore.create({ client: connection.getClient(), dbName: connection.name });
+    // Finish the session expiry index before serving requests or allowing shutdown.
+    await store.collectionP;
     sessionMiddleware = createSessionMiddleware({ ...config.auth, store });
     // connect-mongo's default collection; account deletion signs the user out everywhere.
     revokeUserSessions = createSessionRevoker({
@@ -41,6 +44,7 @@ async function main() {
   } else {
     console.log('Authentication is disabled. Set SESSION_SECRET to enable password login; GOOGLE_CLIENT_ID additionally enables Google sign-in.');
   }
+  if (!config.steam.enabled) console.log('Steam features are disabled. Set STEAM_API_KEY to enable them.');
   const requireUser = config.auth ? requireAuth : authNotConfigured;
   const app = createApp({
     frontendOrigin: config.frontendOrigin,
@@ -52,6 +56,9 @@ async function main() {
       rankingMinCount: config.rankingMinCount,
       revokeUserSessions,
       secureCookies: config.auth?.secureCookies,
+      frontendOrigin: config.frontendOrigin,
+      steamConfig: config.steam,
+      steamApi: config.steam.enabled ? createSteamApi({ apiKey: config.steam.apiKey }) : null,
     }),
     isDatabaseReady: async () => {
       if (connection.readyState !== 1) return false;

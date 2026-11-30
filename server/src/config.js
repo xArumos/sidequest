@@ -39,7 +39,7 @@ function readConfig(env = process.env) {
     limit: positiveInteger(env, 'WRITE_RATE_LIMIT_MAX', '300'),
     windowMs: positiveInteger(env, 'WRITE_RATE_LIMIT_WINDOW_MINUTES', '15') * 60 * 1000,
   };
-  return { port, host, frontendOrigin, auth, rankingMinCount, writeRateLimit };
+  return { port, host, frontendOrigin, auth, rankingMinCount, writeRateLimit, steam: readSteamConfig(env) };
 }
 
 function positiveInteger(env, name, fallback) {
@@ -49,6 +49,16 @@ function positiveInteger(env, name, fallback) {
     throw new Error(`${name} must be a positive whole number.`);
   }
   return value;
+}
+
+// Steam is optional: without STEAM_API_KEY the Steam routes answer 503 and the
+// rest of the API runs normally. The key is non-enumerable so logging or
+// serializing the config can never reveal it.
+function readSteamConfig(env) {
+  const apiKey = (env.STEAM_API_KEY || '').trim();
+  const steam = { enabled: apiKey !== '' };
+  Object.defineProperty(steam, 'apiKey', { value: apiKey, enumerable: false });
+  return steam;
 }
 
 module.exports = { readConfig };

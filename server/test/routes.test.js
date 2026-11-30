@@ -31,6 +31,9 @@ describe('API router table', () => {
       ['feed', '/feed', 200],
       ['developers', '/dev/games', 200],
       ['developer requests', `/games/${game._id}/developer-requests/me`, 200],
+      ['steam linking', '/steam', 200],
+      // Steam data routes are mounted and answer 503 without STEAM_API_KEY.
+      ['steam library', '/steam/library', 503],
       // The admin router is mounted and refuses non-admins rather than answering 404.
       ['admin', '/admin/developer-requests', 403],
     ];

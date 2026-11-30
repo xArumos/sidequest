@@ -64,7 +64,9 @@ async function main() {
     authRouter: createAuthRouter({
       ...auth, frontendOrigin, users: User, store, verifyGoogleToken: boundaries.verifyGoogleToken,
     }),
-    routers: createApiRouters({ requireAuth, rankingMinCount: 1, revokeUserSessions: createSessionRevoker({ store }) }),
+    routers: createApiRouters({
+      requireAuth, rankingMinCount: 1, revokeUserSessions: createSessionRevoker({ store }), frontendOrigin,
+    }),
     isDatabaseReady: async () => connection.readyState === 1,
   });
 
