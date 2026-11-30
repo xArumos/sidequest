@@ -941,3 +941,12 @@ button:disabled { cursor: not-allowed; opacity: .65; transform: none; }
 .follow-summary p { margin: 0; }
 .follow-summary .form-error { flex-basis: 100%; }
 .follow-list { list-style: none; padding: 1rem 1.25rem; margin: 0 0 1rem; display: grid; gap: 0.5rem; }
+
+.community-guidelines {
+  max-width: 48rem;
+  margin-inline: auto;
+}
+
+.community-guidelines section {
+  margin-block-start: 1.5rem;
+}

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import './App.css'
 import Layout from './components/Layout'
+import CommunityGuidelines from './pages/CommunityGuidelines'
 import GameCard from './components/GameCard'
 import ReviewForm from './components/ReviewForm'
 import SteamConnection from './components/SteamConnection'
@@ -269,6 +270,7 @@ function LoginPage({ isAuthenticated, onLogin, onPasswordLogin, onRegister, busy
         <button className="primary-button" type="submit">{busy ? 'Please wait…' : registering ? 'Create account' : 'Log in'}</button>
       </fieldset>
     </form>
+    {registering && <p className="subtle-text">Read the <Link className="text-link" to="/community-guidelines">Community Guidelines</Link>.</p>}
     {googleConfigured && <p className="subtle-text">Your first successful Google sign-in creates a separate SideQuest account.</p>}
     {error && <p role="alert">{error}</p>}
     <p className="auth-switch">{registering ? <>Already have an account? <Link to="/login">Log in here</Link></> : <>Need an account? <Link to="/register">Sign up now</Link></>}</p>
@@ -864,6 +866,7 @@ function App() {
         <Route path="/" element={<LandingPage isAuthenticated={isAuthenticated} wishlistProps={wishlistProps} />} />
         <Route path="/login" element={<LoginPage key="login" isAuthenticated={isAuthenticated} onLogin={login} onPasswordLogin={passwordLogin} onRegister={register} busy={busy} />} />
         <Route path="/register" element={<LoginPage key="register" registering isAuthenticated={isAuthenticated} onLogin={login} onPasswordLogin={passwordLogin} onRegister={register} busy={busy} />} />
+        <Route path="/community-guidelines" element={<CommunityGuidelines />} />
         <Route path="/games" element={<GameDiscoveryPage wishlistProps={wishlistProps} />} />
         <Route
           path="/games/:gameId"
