@@ -86,4 +86,7 @@ export const api = {
   steamLibrary: ({ page, sort, unmatched } = {}, signal) =>
     request(`/steam/library${query({ page, sort, unmatched: unmatched ? 1 : undefined })}`, { signal }),
   steamAchievements: (appId, signal) => request(`/steam/achievements/${id(appId)}`, { signal }),
+  // #51: a user's achievement progress keyed by SideQuest game; `achievements` is null when there is nothing to show.
+  userGameAchievements: (userId, gameId, signal) =>
+    request(`/users/${id(userId)}/games/${id(gameId)}/achievements`, { signal }),
 }

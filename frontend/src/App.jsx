@@ -343,13 +343,30 @@ function GameDiscoveryPage({ wishlistProps }) {
   )
 }
 
-function GameDetailsPage({ isAuthenticated, library, onError }) {
+// One line of Steam achievement progress for the signed-in user on a game page.
+function SteamProgress({ achievements }) {
+  if (!achievements) return null
+  return (
+    <p className="subtle-text steam-progress">
+      {achievements.hasAchievements
+        ? `Steam achievements: ${achievements.unlocked} / ${achievements.total} unlocked`
+        : 'Steam: no achievements for this game'}
+      {achievements.stale && ' (may be out of date)'}
+    </p>
+  )
+}
+
+function GameDetailsPage({ isAuthenticated, userId, library, onError }) {
   const { gameId } = useParams()
   const [reviewPage, setReviewPage] = useState(1)
   const game = useApi(signal => api.game(gameId, signal), [gameId])
   const reviews = useApi(signal => api.reviews(gameId, { page: reviewPage, limit: 10 }, signal), [gameId, reviewPage])
   const mine = useApi(signal => (isAuthenticated ? api.myLog(gameId, signal) : Promise.resolve({ log: null })),
     [gameId, isAuthenticated, library.version])
+  // Steam progress beside the user's rating (#51). Optional: any failure just hides it.
+  const steam = useApi(signal => (isAuthenticated && userId
+    ? api.userGameAchievements(userId, gameId, signal)
+    : Promise.resolve({ achievements: null })), [gameId, isAuthenticated, userId])
 
   if (game.error?.status === 404 || game.error?.status === 400) {
     return <section className="content-section empty-state card-panel"><h1>Game not found</h1>
@@ -434,6 +451,7 @@ function GameDetailsPage({ isAuthenticated, library, onError }) {
               <button type="button" className="secondary-button" onClick={deleteReview}>Delete my review</button>
             </div>
           )}
+          <SteamProgress achievements={steam.data?.achievements} />
           {!myLog?.removed && <ReviewForm available onSubmit={saveReview} />}
         </div>
       )}
@@ -853,7 +871,7 @@ function App() {
         <Route path="/games" element={<GameDiscoveryPage wishlistProps={wishlistProps} />} />
         <Route
           path="/games/:gameId"
-          element={<GameDetailsPage isAuthenticated={isAuthenticated} library={library} onError={setActionError} />}
+          element={<GameDetailsPage isAuthenticated={isAuthenticated} userId={userProfile?.id} library={library} onError={setActionError} />}
         />
         <Route path="/rankings" element={<RankingsPage wishlistProps={wishlistProps} />} />
         <Route path="/users/:userId" element={<UserProfilePage />} />

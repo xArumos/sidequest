@@ -48,6 +48,7 @@ export function createApiMock() {
     disconnectSteam: vi.fn(async () => null),
     syncSteam: vi.fn(async () => ({ syncedAt: '2026-11-30T12:00:00.000Z', gameCount: 0, matchedCount: 0 })),
     steamLibrary: vi.fn(async () => ({ games: [], total: 0, page: 1, pages: 0, syncedAt: null })),
+    userGameAchievements: vi.fn(async () => ({ achievements: null })),
     steamAchievements: vi.fn(async () => ({
       appId: 0, unlocked: 0, total: 0, hasAchievements: false, achievements: [], fetchedAt: '2026-11-30T12:00:00.000Z', stale: false,
     })),
