@@ -1,6 +1,7 @@
 const { Router } = require('express');
 const User = require('sidequest-database/models/User');
 const SteamLibrary = require('sidequest-database/models/SteamLibrary');
+const SteamAchievements = require('sidequest-database/models/SteamAchievements');
 const { HttpError, intParam, textParam } = require('./http');
 const { requireSteamApiKey } = require('./steamConfig');
 const { SteamApiError } = require('./steamApi');
@@ -10,6 +11,12 @@ const { SteamApiError } = require('./steamApi');
 // and without STEAM_API_KEY these routes answer 503 while the rest of the API runs.
 
 const SYNC_COOLDOWN_MS = 5 * 60 * 1000;
+const ACHIEVEMENTS_TTL_MS = 60 * 60 * 1000;
+const SCHEMA_TTL_MS = 24 * 60 * 60 * 1000;
+// Achievement schemas are the same for every user, so they are cached in memory
+// per app ID. The cache is bounded; the oldest entry goes first.
+const SCHEMA_CACHE_MAX = 500;
+const APP_ID = /^\d{1,10}$/;
 
 const SORTS = {
   playtime: { playtimeMinutes: -1, name: 1, appId: 1 },
@@ -22,6 +29,9 @@ const SORTS = {
 // shared API key's quota from a user hammering "Sync".
 const RELEASES_COOLDOWN = new Set(['STEAM_PROFILE_PRIVATE']);
 
+// Failures that still let a route serve expired cached data, marked stale.
+const SERVES_STALE = new Set(['STEAM_UNAVAILABLE', 'STEAM_RATE_LIMITED', 'STEAM_BAD_KEY']);
+
 function libraryItem(entry) {
   return {
     appId: entry.appId,
@@ -30,6 +40,40 @@ function libraryItem(entry) {
     lastPlayedAt: entry.lastPlayedAt ?? null,
     iconUrl: entry.iconUrl ?? '',
     fetchedAt: entry.fetchedAt,
+  };
+}
+
+// Achievement progress merged with display names and icons. Without a schema
+// (Steam didn't send one), only unlocked achievements are listed, by API name.
+// A locked hidden achievement keeps its secret: no name or description.
+function achievementsView(cached, schema, stale) {
+  const unlockedAt = new Map(cached.unlocked.map(entry => [entry.apiName, entry.unlockedAt ?? null]));
+  const achievements = schema
+    ? schema.map(entry => {
+      const unlocked = unlockedAt.has(entry.apiName);
+      const secret = entry.hidden && !unlocked;
+      return {
+        apiName: entry.apiName,
+        name: secret ? 'Hidden achievement' : entry.displayName,
+        description: secret ? '' : entry.description,
+        iconUrl: unlocked ? entry.iconUrl : entry.iconGrayUrl || entry.iconUrl,
+        hidden: entry.hidden,
+        unlocked,
+        unlockedAt: unlocked ? unlockedAt.get(entry.apiName) : null,
+      };
+    })
+    : cached.unlocked.map(entry => ({
+      apiName: entry.apiName, name: entry.apiName, description: '', iconUrl: '',
+      hidden: false, unlocked: true, unlockedAt: entry.unlockedAt ?? null,
+    }));
+  return {
+    appId: cached.appId,
+    unlocked: cached.unlocked.length,
+    total: cached.total,
+    hasAchievements: cached.total > 0,
+    achievements,
+    fetchedAt: cached.fetchedAt,
+    stale,
   };
 }
 
@@ -44,10 +88,41 @@ const notLinked = () => new HttpError(409, 'STEAM_NOT_LINKED', 'Link a Steam acc
  * @param {() => Date} [options.now]
  */
 function createSteamLibraryRouter({
-  requireAuth, steamConfig, steamApi, cooldownMs = SYNC_COOLDOWN_MS, now = () => new Date(), logger = console,
+  requireAuth, steamConfig, steamApi, cooldownMs = SYNC_COOLDOWN_MS, achievementsTtlMs = ACHIEVEMENTS_TTL_MS,
+  schemaTtlMs = SCHEMA_TTL_MS, now = () => new Date(), logger = console,
 }) {
   const router = Router();
   const steamEnabled = requireSteamApiKey(steamConfig);
+  const schemas = new Map(); // appId → { achievements: Array|null, expiresAt: number }
+
+  // The app's achievement schema, or null when it has none or Steam failed.
+  // A game without achievements is cached like any schema; a failure is not.
+  async function achievementSchema(appId) {
+    const hit = schemas.get(appId);
+    if (hit && hit.expiresAt > now().getTime()) return hit.achievements;
+    let achievements = null;
+    try {
+      achievements = (await steamApi.getSchemaForGame(appId)).achievements;
+    } catch (error) {
+      if (!(error instanceof SteamApiError)) throw error;
+      if (error.code !== 'STEAM_NO_DATA') return hit ? hit.achievements : null;
+    }
+    schemas.delete(appId);
+    schemas.set(appId, { achievements, expiresAt: now().getTime() + schemaTtlMs });
+    if (schemas.size > SCHEMA_CACHE_MAX) schemas.delete(schemas.keys().next().value);
+    return achievements;
+  }
+
+  // Progress from Steam. A game without achievements is { unlocked: [], total: 0 }, not an error.
+  async function fetchProgress(steamId, appId) {
+    try {
+      const { unlocked, total } = await steamApi.getPlayerAchievements(steamId, appId);
+      return { unlocked, total };
+    } catch (error) {
+      if (error instanceof SteamApiError && error.code === 'STEAM_NO_DATA') return { unlocked: [], total: 0 };
+      throw error;
+    }
+  }
 
   async function linkedUser(userId) {
     const user = await User.findById(userId).select('+steamId +steamSyncStartedAt +steamSyncedAt').lean();
@@ -165,7 +240,45 @@ function createSteamLibraryRouter({
     });
   });
 
+  // The user's achievement progress for one owned game, merged with display
+  // names and icons. Fetched lazily and cached per user and game for an hour.
+  router.get('/achievements/:appId', requireAuth, steamEnabled, async (req, res) => {
+    const { appId } = req.params;
+    if (!APP_ID.test(appId)) throw new HttpError(400, 'INVALID_ID', 'That Steam app ID is not valid.');
+    const user = await linkedUser(req.session.userId);
+    // Only games in the synced library, so this can't be used to call Steam for arbitrary apps.
+    if (!await SteamLibrary.exists({ user: user._id, appId })) {
+      throw new HttpError(404, 'STEAM_GAME_NOT_OWNED', 'This game is not in your synced Steam library.');
+    }
+
+    let cached = await SteamAchievements.findOne({ user: user._id, appId }).lean();
+    let stale = false;
+    if (!cached || now() - cached.fetchedAt >= achievementsTtlMs) {
+      try {
+        const progress = await fetchProgress(user.steamId, appId);
+        cached = await SteamAchievements.findOneAndUpdate(
+          { user: user._id, appId },
+          { $set: { ...progress, fetchedAt: now() } },
+          { upsert: true, returnDocument: 'after' },
+        ).lean();
+        // As with sync: if Steam was disconnected meanwhile, don't resurrect the cache.
+        if (!await User.exists({ _id: user._id, steamId: user.steamId })) {
+          await SteamAchievements.deleteMany({ user: user._id });
+          throw notLinked();
+        }
+      } catch (error) {
+        if (!(error instanceof SteamApiError)) throw error;
+        if (!cached || !SERVES_STALE.has(error.code)) return sendSteamError(res, error);
+        if (error.code === 'STEAM_BAD_KEY') logger.error('Steam rejected the configured API key:', error.message);
+        stale = true;
+      }
+    }
+
+    const schema = cached.total > 0 ? await achievementSchema(appId) : null;
+    res.json(achievementsView(cached, schema, stale));
+  });
+
   return router;
 }
 
-module.exports = { createSteamLibraryRouter, SYNC_COOLDOWN_MS };
+module.exports = { createSteamLibraryRouter, SYNC_COOLDOWN_MS, ACHIEVEMENTS_TTL_MS, SCHEMA_TTL_MS };

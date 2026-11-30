@@ -1,0 +1,257 @@
+const assert = require('node:assert/strict');
+const { after, before, beforeEach, test } = require('node:test');
+const User = require('sidequest-database/models/User');
+const SteamLibrary = require('sidequest-database/models/SteamLibrary');
+const SteamAchievements = require('sidequest-database/models/SteamAchievements');
+const { requireAuth } = require('../src/auth');
+const { createSteamRouter } = require('../src/steam');
+const { createSteamLibraryRouter, ACHIEVEMENTS_TTL_MS, SCHEMA_TTL_MS } = require('../src/steamLibrary');
+const { SteamApiError } = require('../src/steamApi');
+const { startApi } = require('./helpers/api');
+
+const origin = 'http://localhost:5173';
+const ALICE_STEAM = '76561198000000001';
+const BOB_STEAM = '76561198000000002';
+const HADES = '1145360';
+
+let api;
+let alice;
+let bob;
+let clock;
+let calls;
+let progress; // steamId → result, or a function returning/throwing
+let schema; // result, or a function returning/throwing
+const errors = [];
+
+const reply = value => (typeof value === 'function' ? value() : value);
+const fakeSteamApi = {
+  async getOwnedGames() { return []; },
+  async getPlayerAchievements(steamId, appId) {
+    calls.push(['progress', steamId, appId]);
+    return reply(progress[steamId]);
+  },
+  async getSchemaForGame(appId) {
+    calls.push(['schema', appId]);
+    return reply(schema);
+  },
+};
+
+const steamConfig = { enabled: true };
+Object.defineProperty(steamConfig, 'apiKey', { value: 'test-key', enumerable: false });
+const noData = () => { throw new SteamApiError('STEAM_NO_DATA', 'This game has no Steam achievements.'); };
+const icon = name => `https://cdn/${name}.jpg`;
+
+before(async () => {
+  const options = { requireAuth, now: () => new Date(clock), logger: { error: (...args) => errors.push(args) } };
+  api = await startApi({
+    '/steam': [
+      createSteamRouter({ requireAuth, frontendOrigin: origin }),
+      createSteamLibraryRouter({ ...options, steamConfig, steamApi: fakeSteamApi }),
+    ],
+    '/steam-off': createSteamLibraryRouter({ ...options, steamConfig: { enabled: false }, steamApi: null }),
+  });
+  await User.createIndexes();
+  // Sign in once: the auth router rate-limits sign-in attempts.
+  alice = await api.signIn('alice');
+  bob = await api.signIn('bob');
+});
+
+after(async () => api?.stop());
+
+// Each test uses its own app ID, so the router's in-memory schema cache never
+// leaks between tests. `appId` is set per test by fresh().
+let appId;
+let nextApp = 1000;
+function fresh() {
+  appId = String(nextApp++);
+  return appId;
+}
+
+beforeEach(async () => {
+  await Promise.all([SteamLibrary.deleteMany({}), SteamAchievements.deleteMany({})]);
+  clock = Date.parse('2026-11-01T12:00:00Z');
+  calls = [];
+  errors.length = 0;
+  fresh();
+  progress = {
+    [ALICE_STEAM]: {
+      appId, gameName: 'Hades', total: 3,
+      unlocked: [{ apiName: 'AchBeatHades', unlockedAt: new Date('2026-10-02T10:00:00Z') }],
+    },
+    [BOB_STEAM]: { appId, gameName: 'Hades', total: 3, unlocked: [] },
+  };
+  schema = {
+    appId, gameName: 'Hades',
+    achievements: [
+      { apiName: 'AchBeatHades', displayName: 'Is There No Escape?', description: 'Clear an escape attempt.', hidden: false, iconUrl: icon('beat'), iconGrayUrl: icon('beat_gray') },
+      { apiName: 'AchFishing', displayName: 'Catch of the Day', description: 'Catch a fish.', hidden: true, iconUrl: icon('fish'), iconGrayUrl: icon('fish_gray') },
+      { apiName: 'AchBoon', displayName: 'Boon Collector', description: '', hidden: false, iconUrl: icon('boon'), iconGrayUrl: '' },
+    ],
+  };
+  const clearSync = { steamSyncStartedAt: '', steamSyncedAt: '' };
+  await User.updateOne({ _id: alice.id }, { $set: { steamId: ALICE_STEAM }, $unset: clearSync });
+  await User.updateOne({ _id: bob.id }, { $set: { steamId: BOB_STEAM }, $unset: clearSync });
+  await SteamLibrary.create([
+    { user: alice.id, appId, name: 'Hades' },
+    { user: bob.id, appId, name: 'Hades' },
+  ]);
+});
+
+const achievements = (cookie = alice.cookie, id = appId) => api.request(`/steam/achievements/${id}`, { cookie });
+const advance = ms => { clock += ms; };
+const progressCalls = () => calls.filter(([kind]) => kind === 'progress').length;
+const schemaCalls = () => calls.filter(([kind]) => kind === 'schema').length;
+
+test('a cache miss fetches progress and the schema and merges them', async () => {
+  const result = await achievements();
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body, {
+    appId,
+    unlocked: 1,
+    total: 3,
+    hasAchievements: true,
+    achievements: [
+      { apiName: 'AchBeatHades', name: 'Is There No Escape?', description: 'Clear an escape attempt.', iconUrl: icon('beat'), hidden: false, unlocked: true, unlockedAt: '2026-10-02T10:00:00.000Z' },
+      { apiName: 'AchFishing', name: 'Hidden achievement', description: '', iconUrl: icon('fish_gray'), hidden: true, unlocked: false, unlockedAt: null },
+      { apiName: 'AchBoon', name: 'Boon Collector', description: '', iconUrl: icon('boon'), hidden: false, unlocked: false, unlockedAt: null },
+    ],
+    fetchedAt: new Date(clock).toISOString(),
+    stale: false,
+  });
+  assert.deepEqual(calls, [['progress', ALICE_STEAM, appId], ['schema', appId]]);
+  const stored = await SteamAchievements.findOne({ user: alice.id, appId }).lean();
+  assert.equal(stored.total, 3);
+  assert.deepEqual(stored.unlocked.map(entry => entry.apiName), ['AchBeatHades']);
+});
+
+test('an unlocked hidden achievement shows its name and description', async () => {
+  progress[ALICE_STEAM].unlocked.push({ apiName: 'AchFishing', unlockedAt: null });
+  const fishing = (await achievements()).body.achievements[1];
+  assert.equal(fishing.name, 'Catch of the Day');
+  assert.equal(fishing.description, 'Catch a fish.');
+  assert.equal(fishing.iconUrl, icon('fish'));
+});
+
+test('a cache hit within the TTL does not call Steam', async () => {
+  await achievements();
+  advance(ACHIEVEMENTS_TTL_MS - 1000);
+  progress[ALICE_STEAM].unlocked = [];
+  const result = await achievements();
+  assert.equal(result.body.unlocked, 1, 'served from the cache');
+  assert.equal(progressCalls(), 1);
+  assert.equal(schemaCalls(), 1);
+});
+
+test('an expired cache is refreshed from Steam', async () => {
+  await achievements();
+  advance(ACHIEVEMENTS_TTL_MS);
+  progress[ALICE_STEAM].unlocked.push({ apiName: 'AchBoon', unlockedAt: new Date('2026-11-01T11:00:00Z') });
+  const result = await achievements();
+  assert.equal(result.body.unlocked, 2);
+  assert.equal(result.body.fetchedAt, new Date(clock).toISOString());
+  assert.equal(progressCalls(), 2);
+  assert.equal(schemaCalls(), 1, 'the schema has its own, longer TTL');
+  assert.equal(await SteamAchievements.countDocuments({ user: alice.id }), 1);
+});
+
+test('the schema is shared across users and refreshed after its TTL', async () => {
+  await achievements();
+  await achievements(bob.cookie);
+  assert.equal(schemaCalls(), 1);
+  advance(SCHEMA_TTL_MS);
+  await achievements(bob.cookie);
+  assert.equal(schemaCalls(), 2);
+});
+
+test('a game without achievements is a normal answer, not an error', async () => {
+  progress[ALICE_STEAM] = noData;
+  const result = await achievements();
+  assert.equal(result.status, 200);
+  assert.deepEqual(
+    { ...result.body, fetchedAt: undefined },
+    { appId, unlocked: 0, total: 0, hasAchievements: false, achievements: [], fetchedAt: undefined, stale: false },
+  );
+  assert.equal(schemaCalls(), 0);
+  await achievements();
+  assert.equal(progressCalls(), 1, 'cached like any other result');
+});
+
+test('a missing schema lists unlocked achievements by API name', async () => {
+  schema = noData;
+  const result = await achievements();
+  assert.equal(result.status, 200);
+  assert.equal(result.body.total, 3);
+  assert.deepEqual(result.body.achievements, [
+    { apiName: 'AchBeatHades', name: 'AchBeatHades', description: '', iconUrl: '', hidden: false, unlocked: true, unlockedAt: '2026-10-02T10:00:00.000Z' },
+  ]);
+});
+
+test('a failed schema request is not cached', async () => {
+  schema = () => { throw new SteamApiError('STEAM_UNAVAILABLE', 'Steam timed out.'); };
+  assert.equal((await achievements()).body.achievements.length, 1);
+  schema = { appId, gameName: 'Hades', achievements: [] };
+  await achievements(bob.cookie);
+  assert.equal(schemaCalls(), 2);
+});
+
+test('outages serve expired cached progress marked stale', async () => {
+  await achievements();
+  for (const code of ['STEAM_UNAVAILABLE', 'STEAM_RATE_LIMITED', 'STEAM_BAD_KEY']) {
+    advance(ACHIEVEMENTS_TTL_MS);
+    progress[ALICE_STEAM] = () => { throw new SteamApiError(code, 'Steam failed.'); };
+    const result = await achievements();
+    assert.equal(result.status, 200, code);
+    assert.equal(result.body.stale, true);
+    assert.equal(result.body.unlocked, 1);
+    assert.equal(result.body.fetchedAt, '2026-11-01T12:00:00.000Z');
+  }
+  assert.equal(errors.length, 1, 'a bad key is logged');
+});
+
+test('outages with no cache answer with the Steam error', async () => {
+  progress[ALICE_STEAM] = () => { throw new SteamApiError('STEAM_UNAVAILABLE', 'Steam timed out.'); };
+  const result = await achievements();
+  assert.equal(result.status, 503);
+  assert.equal(result.body.error.code, 'STEAM_UNAVAILABLE');
+});
+
+test('a private profile answers 403 even with a cache', async () => {
+  await achievements();
+  advance(ACHIEVEMENTS_TTL_MS);
+  progress[ALICE_STEAM] = () => { throw new SteamApiError('STEAM_PROFILE_PRIVATE', 'This Steam profile is not public.'); };
+  const result = await achievements();
+  assert.equal(result.status, 403);
+  assert.equal(result.body.error.code, 'STEAM_PROFILE_PRIVATE');
+});
+
+test('validates the app ID and requires the game in the synced library', async () => {
+  for (const id of ['abc', '12345678901', '1e3', '-5']) {
+    const result = await achievements(alice.cookie, id);
+    assert.equal(result.status, 400, id);
+    assert.equal(result.body.error.code, 'INVALID_ID');
+  }
+  const notOwned = await achievements(alice.cookie, '999999');
+  assert.equal(notOwned.status, 404);
+  assert.equal(notOwned.body.error.code, 'STEAM_GAME_NOT_OWNED');
+  assert.deepEqual(calls, []);
+});
+
+test('requires sign-in, a linked account and a configured key', async () => {
+  assert.equal((await api.request(`/steam/achievements/${appId}`)).status, 401);
+  assert.equal((await api.request(`/steam-off/achievements/${appId}`, { cookie: alice.cookie })).status, 503);
+  await User.updateOne({ _id: alice.id }, { $unset: { steamId: '' } });
+  const result = await achievements();
+  assert.equal(result.status, 409);
+  assert.equal(result.body.error.code, 'STEAM_NOT_LINKED');
+  assert.deepEqual(calls, []);
+});
+
+test('disconnecting while fetching leaves no cached achievements behind', async () => {
+  progress[ALICE_STEAM] = async () => {
+    await api.request('/steam', { method: 'DELETE', cookie: alice.cookie });
+    return { appId, gameName: 'Hades', total: 1, unlocked: [] };
+  };
+  const result = await achievements();
+  assert.equal(result.status, 409);
+  assert.equal(await SteamAchievements.countDocuments({ user: alice.id }), 0);
+});
