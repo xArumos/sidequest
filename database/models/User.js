@@ -16,6 +16,9 @@ const userSchema = new mongoose.Schema({
   // When the last library sync started (drives the sync cooldown) and when one last succeeded.
   steamSyncStartedAt: { type: Date, select: false },
   steamSyncedAt: { type: Date, select: false },
+  // Set when the last sync found the Steam profile ('profile') or only its game
+  // details ('gameDetails') private; cleared by the next successful sync.
+  steamPrivacyIssue: { type: String, enum: ['profile', 'gameDetails'], select: false },
 }, { timestamps: true, autoIndex: false });
 
 userSchema.index({ googleId: 1 }, {
