@@ -196,3 +196,18 @@ test('profile bio retains its accessible label when saved text is loaded', async
   await expect(bio).toHaveValue('')
   await fitsViewport(page)
 })
+
+test('public community guidelines are reachable from registration and the footer', async ({ page }) => {
+  await signedOut(page)
+  await page.goto('/register')
+  await page.getByRole('main').getByRole('link', { name: 'Community Guidelines' }).click()
+  await expect(page).toHaveURL('/community-guidelines')
+  await expect(page.getByRole('heading', { name: 'Community Guidelines', level: 1 })).toBeVisible()
+  await expect(page.getByRole('main').getByRole('heading', { level: 2 })).toHaveCount(7)
+  await fitsViewport(page)
+  await page.goBack()
+  await expect(page.getByRole('button', { name: 'Create account' })).toBeVisible()
+  await page.getByRole('contentinfo').getByRole('link', { name: 'Community Guidelines' }).click()
+  await expect(page).toHaveURL('/community-guidelines')
+  await expect(page.getByRole('heading', { name: 'Community Guidelines' })).toBeVisible()
+})
