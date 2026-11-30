@@ -23,7 +23,8 @@ async function request(path, { method = 'GET', body, signal } = {}) {
     const message = code === 'AUTH_NOT_CONFIGURED'
       ? 'Sign-in is temporarily unavailable. Please try again later.'
       : result?.error?.message || 'SideQuest could not complete this request.'
-    throw new ApiError(message, response.status, code)
+    // `details` keeps extra error fields, such as Steam's `retryAfter` and `privacy`.
+    throw Object.assign(new ApiError(message, response.status, code), { details: result?.error ?? null })
   }
   return result
 }
@@ -80,4 +81,12 @@ export const api = {
   steamConnection: signal => request('/steam', { signal }),
   steamConnectUrl: `${baseUrl}/api/steam/connect`,
   disconnectSteam: () => request('/steam', { method: 'DELETE' }),
+  // Steam library and achievements (#44, #45). Each can fail independently of the rest of the app.
+  syncSteam: () => request('/steam/sync', { method: 'POST' }),
+  steamLibrary: ({ page, sort, unmatched } = {}, signal) =>
+    request(`/steam/library${query({ page, sort, unmatched: unmatched ? 1 : undefined })}`, { signal }),
+  steamAchievements: (appId, signal) => request(`/steam/achievements/${id(appId)}`, { signal }),
+  // #51: a user's achievement progress keyed by SideQuest game; `achievements` is null when there is nothing to show.
+  userGameAchievements: (userId, gameId, signal) =>
+    request(`/users/${id(userId)}/games/${id(gameId)}/achievements`, { signal }),
 }

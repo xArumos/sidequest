@@ -142,6 +142,25 @@ it('[TC-RATE-03] deletes the signed-in user’s own review', async () => {
   await userEvent.click(await screen.findByRole('button', { name: /delete my review/i }))
   expect(api.deleteLog).toHaveBeenCalledWith('log-1')
 })
+it('[TC-STEAM-01] shows the signed-in user’s Steam achievement progress on the game page', async () => {
+  auth.me.mockResolvedValue(user)
+  api.game.mockResolvedValue({ game: { ...celeste, summary: '', reviewCount: 0 } })
+  api.userGameAchievements.mockResolvedValue({ achievements: {
+    appId: '504230', unlocked: 12, total: 40, hasAchievements: true, achievements: [], fetchedAt: '2026-11-30T12:00:00.000Z', stale: true,
+  } })
+  visit(`/games/${celeste.id}`)
+  expect(await screen.findByText(/Steam achievements: 12 \/ 40 unlocked \(may be out of date\)/)).toBeInTheDocument()
+  expect(api.userGameAchievements).toHaveBeenCalledWith(user.id, celeste.id, expect.anything())
+})
+it('[TC-STEAM-02] still renders the game page when the Steam achievements call fails', async () => {
+  auth.me.mockResolvedValue(user)
+  api.game.mockResolvedValue({ game: { ...celeste, summary: '', reviewCount: 0 } })
+  api.userGameAchievements.mockRejectedValue(new ApiError('Steam is unavailable right now.', 503, 'STEAM_UNAVAILABLE'))
+  visit(`/games/${celeste.id}`)
+  expect(await screen.findByRole('heading', { name: 'Celeste' })).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: 'Rate and review' })).toBeInTheDocument()
+  expect(screen.queryByText(/Steam achievements/)).not.toBeInTheDocument()
+})
 it('[TC-FE-APP-17] shows public reviews with links to the reviewer profiles', async () => {
   api.game.mockResolvedValue({ game: { ...celeste, summary: '', reviewCount: 1 } })
   api.reviews.mockResolvedValue({ reviews: [{ id: 'r1', rating: 3, text: 'Fine.', createdAt: '2026-10-01T00:00:00.000Z',
@@ -385,4 +404,37 @@ it('shows the saved profile name and bio when restoring an existing session', as
   expect(await screen.findByRole('heading', { name: 'Saved Player' })).toBeInTheDocument()
   expect(screen.getByText('Saved in my profile.')).toBeInTheDocument()
   expect(screen.getByText(user.email)).toBeInTheDocument()
+})
+it.each([
+  ['the status check fails', 'reject'],
+  ['the account is linked but every Steam data call fails', 'linked'],
+])('[TC-STEAM-02] keeps the profile usable when %s', async (_label, connection) => {
+  const unavailable = () => Promise.reject(Object.assign(new ApiError('Steam is unavailable right now.', 503, 'STEAM_UNAVAILABLE'), {
+    details: { code: 'STEAM_UNAVAILABLE', message: 'Steam is unavailable right now.' },
+  }))
+  auth.me.mockResolvedValue(user)
+  api.myLogs.mockResolvedValue({
+    logs: [{ id: 'log-1', status: 'played', rating: 4, text: 'Still great.', updatedAt: '2026-11-01T00:00:00.000Z', game: { id: 'game-1', title: 'Celeste' } }],
+    total: 1, page: 1, pages: 1,
+  })
+  api.steamConnection.mockImplementation(connection === 'linked' ? async () => ({ steamId: '76561198000000001' }) : unavailable)
+  api.syncSteam.mockImplementation(unavailable)
+  api.steamLibrary.mockImplementation(unavailable)
+  api.steamAchievements.mockImplementation(unavailable)
+  visit('/profile')
+  expect(await screen.findByRole('heading', { name: user.displayName })).toBeInTheDocument()
+  expect(await screen.findByRole('link', { name: 'Celeste' })).toHaveAttribute('href', '/games/game-1')
+  expect(screen.getByText('Still great.')).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: 'Your library' })).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'Edit profile' })).toBeInTheDocument()
+  if (connection === 'linked') {
+    const library = screen.getByRole('region', { name: 'Steam library' })
+    expect(await within(library).findByRole('alert')).toHaveTextContent('Steam is unavailable right now. Try again later.')
+    await userEvent.click(screen.getByRole('button', { name: 'Sync library' }))
+    await waitFor(() => expect(screen.getAllByText('Steam is unavailable right now. Try again later.')).toHaveLength(2))
+  } else {
+    expect(await screen.findByText(/Could not check your Steam connection/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Sync library' })).toBeNull()
+  }
+  expect(screen.getByRole('link', { name: 'Celeste' })).toBeInTheDocument()
 })
