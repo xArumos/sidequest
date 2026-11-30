@@ -86,10 +86,13 @@ export const api = {
   disconnectSteam: () => request('/steam', { method: 'DELETE' }),
   // Steam library and achievements (#44, #45). Each can fail independently of the rest of the app.
   syncSteam: () => request('/steam/sync', { method: 'POST' }),
-  steamLibrary: ({ page, sort, unmatched } = {}, signal) =>
-    request(`/steam/library${query({ page, sort, unmatched: unmatched ? 1 : undefined })}`, { signal }),
+  steamLibrary: ({ page, sort, unmatched, unplayed } = {}, signal) =>
+    request(`/steam/library${query({ page, sort, unmatched: unmatched ? 1 : undefined, unplayed: unplayed ? 1 : undefined })}`, { signal }),
   steamAchievements: (appId, signal) => request(`/steam/achievements/${id(appId)}`, { signal }),
   // #51: a user's achievement progress keyed by SideQuest game; `achievements` is null when there is nothing to show.
   userGameAchievements: (userId, gameId, signal) =>
     request(`/users/${id(userId)}/games/${id(gameId)}/achievements`, { signal }),
+  // #53: compact progress for up to 50 games, `{ achievements: { [gameId]: { unlocked, total, hasAchievements, stale? } } }`.
+  userAchievementsBatch: (userId, gameIds, signal) =>
+    request(`/users/${id(userId)}/achievements${query({ gameIds: gameIds.join(',') })}`, { signal }),
 }
