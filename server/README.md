@@ -191,6 +191,24 @@ npm run import:games -- --limit 500
 
 The import upserts by IGDB id, so re-running it refreshes titles, covers, genres, platforms, and Steam app IDs without touching stored ratings. Requests are throttled to IGDB's limit of 4 per second. Tests use `test/fixtures/igdb-games.json` and never call the live API.
 
+### Refreshing the catalog
+
+Re-run the same command whenever you want newer IGDB data, for example before a demo:
+
+```bash
+docker compose up -d            # from the repo root, if MongoDB isn't running
+cd server
+npm run import:games -- --limit 500
+npm run steam-coverage          # optional: check Steam ID coverage afterwards
+```
+
+- **How long it takes:** 500 games is a single IGDB request (500 per page). A refresh on 2026-11-29 took about 2 seconds. Each further 500 adds one request, and requests are spaced at 4 per second, so even `--limit 2000` finishes in a few seconds.
+- **What changes:** each game is upserted by `igdbId`. Titles, covers, genres, platforms, release dates, summaries and `steamAppIds` are overwritten with IGDB's current values. Ratings, reviews, logs and `ratingCount`/`ratingAvg` are never touched.
+- **What doesn't change:** games are never deleted. A game that drops out of IGDB's top N stays in the catalog with its last imported data, so existing reviews keep working. Raising `--limit` adds games; lowering it removes nothing.
+- **Steam matching:** after a refresh, each user's next `POST /api/steam/sync` re-matches their library, so new or corrected `steamAppIds` take effect without extra steps.
+
+The 2026-11-29 refresh of the top 500 gave this coverage (`npm run steam-coverage`): 328 of 500 games (65.6%) have a Steam app ID, and 60 of 388 PC games (15.5%) are missing one. Most of the missing ones are older games whose Steam release is a separate IGDB entry (for example *Age of Empires II* vs. its Definitive Edition, or *Dark Souls* vs. *Prepare to Die Edition*), plus EA titles once sold only on Origin. The matcher's title fallback covers some of these.
+
 ## Steam Web API key
 
 Steam features are optional. Put a key from https://steamcommunity.com/dev/apikey in the root `.env` as `STEAM_API_KEY`.
