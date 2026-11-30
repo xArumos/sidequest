@@ -7,6 +7,8 @@ const { createGamesRouter } = require('./games');
 const { createLogsRouter } = require('./logs');
 const { createUsersRouter } = require('./users');
 const { createSteamRouter } = require('./steam');
+const { createSteamLibraryRouter } = require('./steamLibrary');
+const { createSteamApi } = require('./steamApi');
 const { createGoogleVerifier } = require('./google');
 const { MongoStore } = require('connect-mongo');
 const { assertUserIndexes } = require('./user-indexes');
@@ -21,6 +23,8 @@ async function main() {
     await assertUserIndexes(User.collection);
     await User.createIndexes();
     const store = MongoStore.create({ client: connection.getClient(), dbName: connection.name });
+    // Finish the session expiry index before serving requests or allowing shutdown.
+    await store.collectionP;
     sessionMiddleware = createSessionMiddleware({ ...config.auth, store });
     authRouter = createAuthRouter({
       ...config.auth,
@@ -32,6 +36,7 @@ async function main() {
   } else {
     console.log('Authentication is disabled. Set SESSION_SECRET to enable password login; GOOGLE_CLIENT_ID additionally enables Google sign-in.');
   }
+  if (!config.steam.enabled) console.log('Steam features are disabled. Set STEAM_API_KEY to enable them.');
   const requireUser = config.auth ? requireAuth : authNotConfigured;
   const app = createApp({
     frontendOrigin: config.frontendOrigin,
@@ -39,7 +44,14 @@ async function main() {
     sessionMiddleware,
     routers: {
       '/games': createGamesRouter({ rankingMinCount: config.rankingMinCount }),
-      '/steam': createSteamRouter({ requireAuth: requireUser, frontendOrigin: config.frontendOrigin }),
+      '/steam': [
+        createSteamRouter({ requireAuth: requireUser, frontendOrigin: config.frontendOrigin }),
+        createSteamLibraryRouter({
+          requireAuth: requireUser,
+          steamConfig: config.steam,
+          steamApi: config.steam.enabled ? createSteamApi({ apiKey: config.steam.apiKey }) : null,
+        }),
+      ],
       // These span /games/:id/log, /logs, /me, and /users, so they mount at /api itself.
       '': [createLogsRouter({ requireAuth: requireUser }), createUsersRouter({ requireAuth: requireUser })],
     },
