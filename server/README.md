@@ -317,6 +317,39 @@ The developer review list accepts `gameId`, `minRating`, `maxRating`, `from`, `t
 `from` and `to` take `YYYY-MM-DD` (a whole UTC day) or an ISO 8601 date and time with a time zone, and both ends are inclusive.
 Invalid parameters return `400 INVALID_QUERY` with every problem in `error.fields`, for example `{ "maxRating": "maxRating must be at least minRating." }`.
 
+## Demo data
+
+`npm run seed:demo` fills a separate demo database with realistic, repeatable data for presentations (#85):
+
+```bash
+docker compose up -d                                                      # from the repo root
+cd server
+MONGODB_DB_NAME=sidequest_demo npm run seed:demo                          # 24 built-in games
+MONGODB_DB_NAME=sidequest_demo npm run seed:demo -- --from sidequest_dev  # or copy the full catalog
+MONGODB_DB_NAME=sidequest_demo npm run dev                                # point the API at it
+```
+
+A variable set on the command line wins over the same one in `.env`, so `.env` can keep `sidequest_dev`.
+
+- **Guard:** the script refuses to run unless the database name contains `demo` (any case). It checks `MONGODB_DB_NAME` before connecting, and the live connection's name before the first write. Without `MONGODB_DB_NAME` it would target `sidequest_dev`, so it exits with an error.
+- **Idempotent:** each run deletes and re-inserts users, games, reviews, follows, developer requests, and cached Steam libraries and achievements in the demo database, so running it again resets the demo. Sessions are left alone; old cookies just stop matching a user.
+- **Games:** by default, 24 well-known games (Portal 2, Hades, Celeste, Elden Ring, Baldur's Gate III, …) with their IGDB ids, covers, genres, platforms, release dates, and real Steam app IDs. `--from <db>` instead copies the `games` collection of another database on the same server (read-only; nothing is written to the source) and resets the copied ratings. Demo reviews attach to the built-in titles by Steam app ID, then by title.
+- **Data:** 55 ratings (44 with written reviews), 12 wishlist and 7 backlog entries, 14 follows, one approved developer, one pending developer request for the admin queue, and one review removed by that developer. Twelve games have at least 3 ratings (the default `RANKING_MIN_COUNT`), so Top Rated is full; Slay the Spire, Half-Life 2, Red Dead Redemption 2 and a few others have only one or two ratings and stay off it, which shows the threshold.
+
+Every account is a password account with the throwaway password `sidequest-demo-password` (demo database only; never reuse it). Sign in with the username:
+
+| Username | Role | Activity | Wishlist | Notes |
+|---|---|---|---|---|
+| `alex_demo` | admin | public | public | Follows sam, jordan, devon. Use `/admin` to decide sam's pending request. |
+| `sam_demo` | player | public | followers | Pending developer request for Stardew Valley. |
+| `jordan_demo` | player | followers | followers | Followed by alex and sam but not casey: alex sees the activity, casey is told it is followers-only. |
+| `riley_demo` | player | private | private | Reviews still show on game pages. |
+| `casey_demo` | player | public | private | Follows alex and sam. |
+| `devon_demo` | approved developer of Celeste | public | public | `/dev` lists Celeste's reviews; removed morgan's spam review. |
+| `morgan_demo` | player | followers | public | Author of the removed review, which they still see marked as removed. |
+
+Password sign-in needs `SESSION_SECRET` (see [Local setup and migration](#local-setup-and-migration)). Steam is not seeded; link a real Steam account during the demo to show it.
+
 ## Account deletion
 
 `DELETE /api/users/me` permanently deletes the signed-in account (#92).
