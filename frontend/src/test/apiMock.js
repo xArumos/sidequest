@@ -45,5 +45,6 @@ export function createApiMock() {
     deleteAccount: vi.fn(async () => null),
     steamConnection: vi.fn(async () => ({ steamId: null })),
     steamConnectUrl: '/api/steam/connect',
+    disconnectSteam: vi.fn(async () => null),
   }
 }
