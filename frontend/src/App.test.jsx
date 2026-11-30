@@ -149,7 +149,9 @@ it('[TC-STEAM-01] shows the signed-in user’s Steam achievement progress on the
     appId: '504230', unlocked: 12, total: 40, hasAchievements: true, achievements: [], fetchedAt: '2026-11-30T12:00:00.000Z', stale: true,
   } })
   visit(`/games/${celeste.id}`)
-  expect(await screen.findByText(/Steam achievements: 12 \/ 40 unlocked \(may be out of date\)/)).toBeInTheDocument()
+  expect(await screen.findByRole('progressbar', { name: 'Steam achievements: 12 of 40 unlocked' })).toBeInTheDocument()
+  expect(screen.getByText('12 / 40 achievements')).toBeInTheDocument()
+  expect(screen.getByRole('note')).toHaveTextContent('Steam data may be out of date')
   expect(api.userGameAchievements).toHaveBeenCalledWith(user.id, celeste.id, expect.anything())
 })
 it('[TC-STEAM-02] still renders the game page when the Steam achievements call fails', async () => {
@@ -159,7 +161,8 @@ it('[TC-STEAM-02] still renders the game page when the Steam achievements call f
   visit(`/games/${celeste.id}`)
   expect(await screen.findByRole('heading', { name: 'Celeste' })).toBeInTheDocument()
   expect(screen.getByRole('heading', { name: 'Rate and review' })).toBeInTheDocument()
-  expect(screen.queryByText(/Steam achievements/)).not.toBeInTheDocument()
+  expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+  expect(screen.queryByText(/achievements/)).not.toBeInTheDocument()
 })
 it('[TC-FE-APP-17] shows public reviews with links to the reviewer profiles', async () => {
   api.game.mockResolvedValue({ game: { ...celeste, summary: '', reviewCount: 1 } })
