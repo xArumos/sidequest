@@ -142,6 +142,25 @@ it('[TC-RATE-03] deletes the signed-in user’s own review', async () => {
   await userEvent.click(await screen.findByRole('button', { name: /delete my review/i }))
   expect(api.deleteLog).toHaveBeenCalledWith('log-1')
 })
+it('[TC-STEAM-01] shows the signed-in user’s Steam achievement progress on the game page', async () => {
+  auth.me.mockResolvedValue(user)
+  api.game.mockResolvedValue({ game: { ...celeste, summary: '', reviewCount: 0 } })
+  api.userGameAchievements.mockResolvedValue({ achievements: {
+    appId: '504230', unlocked: 12, total: 40, hasAchievements: true, achievements: [], fetchedAt: '2026-11-30T12:00:00.000Z', stale: true,
+  } })
+  visit(`/games/${celeste.id}`)
+  expect(await screen.findByText(/Steam achievements: 12 \/ 40 unlocked \(may be out of date\)/)).toBeInTheDocument()
+  expect(api.userGameAchievements).toHaveBeenCalledWith(user.id, celeste.id, expect.anything())
+})
+it('[TC-STEAM-02] still renders the game page when the Steam achievements call fails', async () => {
+  auth.me.mockResolvedValue(user)
+  api.game.mockResolvedValue({ game: { ...celeste, summary: '', reviewCount: 0 } })
+  api.userGameAchievements.mockRejectedValue(new ApiError('Steam is unavailable right now.', 503, 'STEAM_UNAVAILABLE'))
+  visit(`/games/${celeste.id}`)
+  expect(await screen.findByRole('heading', { name: 'Celeste' })).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: 'Rate and review' })).toBeInTheDocument()
+  expect(screen.queryByText(/Steam achievements/)).not.toBeInTheDocument()
+})
 it('[TC-FE-APP-17] shows public reviews with links to the reviewer profiles', async () => {
   api.game.mockResolvedValue({ game: { ...celeste, summary: '', reviewCount: 1 } })
   api.reviews.mockResolvedValue({ reviews: [{ id: 'r1', rating: 3, text: 'Fine.', createdAt: '2026-10-01T00:00:00.000Z',
