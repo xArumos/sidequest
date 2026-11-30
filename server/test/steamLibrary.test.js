@@ -4,15 +4,9 @@ const User = require('sidequest-database/models/User');
 const Game = require('sidequest-database/models/Game');
 const SteamLibrary = require('sidequest-database/models/SteamLibrary');
 const SteamAchievements = require('sidequest-database/models/SteamAchievements');
-const { requireAuth } = require('../src/auth');
-const { createSteamRouter } = require('../src/steam');
-const { createSteamLibraryRouter, SYNC_COOLDOWN_MS } = require('../src/steamLibrary');
+const { SYNC_COOLDOWN_MS } = require('../src/steamLibrary');
 const { SteamApiError } = require('../src/steamApi');
-const { startApi } = require('./helpers/api');
-
-const origin = 'http://localhost:5173';
-const ALICE_STEAM = '76561198000000001';
-const BOB_STEAM = '76561198000000002';
+const { startSteamApi, origin, ALICE_STEAM, BOB_STEAM } = require('./helpers/steam');
 
 let api;
 let alice;
@@ -39,23 +33,10 @@ const game = (appId, name, playtimeMinutes, lastPlayed) => ({
   appId, name, playtimeMinutes, lastPlayedAt: lastPlayed ? new Date(lastPlayed) : null, iconUrl: `https://icons/${appId}.jpg`,
 });
 
-const steamConfig = { enabled: true };
-Object.defineProperty(steamConfig, 'apiKey', { value: 'test-key', enumerable: false });
-
 before(async () => {
-  const options = { requireAuth, now: () => new Date(clock), logger: { error: (...args) => errors.push(args) } };
-  api = await startApi({
-    '/steam': [
-      createSteamRouter({ requireAuth, frontendOrigin: origin }),
-      createSteamLibraryRouter({ ...options, steamConfig, steamApi: fakeSteamApi }),
-    ],
-    // The same routes with Steam disabled (no STEAM_API_KEY).
-    '/steam-off': createSteamLibraryRouter({ ...options, steamConfig: { enabled: false }, steamApi: null }),
-  });
-  await User.createIndexes();
-  // Sign in once: the auth router rate-limits sign-in attempts.
-  alice = await api.signIn('alice');
-  bob = await api.signIn('bob');
+  ({ api, alice, bob } = await startSteamApi({
+    steamApi: fakeSteamApi, now: () => new Date(clock), logger: { error: (...args) => errors.push(args) },
+  }));
 });
 
 after(async () => api?.stop());
