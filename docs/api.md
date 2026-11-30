@@ -50,6 +50,7 @@ Routes that are only planned are marked "Planned".
   - [GET /api/users/:id/logs](#get-apiusersidlogs)
   - [GET /api/users/:id/wishlist](#get-apiusersidwishlist)
   - [GET /api/users/:id/games/:gameId/achievements](#get-apiusersidgamesgameidachievements)
+  - [GET /api/users/:id/achievements](#get-apiusersidachievements)
 - [Follows and feed](#follows-and-feed)
   - [POST /api/users/:id/follow](#post-apiusersidfollow)
   - [DELETE /api/users/:id/follow](#delete-apiusersidfollow)
@@ -993,6 +994,44 @@ Errors:
 | Status | Code | When |
 | --- | --- | --- |
 | `400` | `INVALID_ID` | `id` or `gameId` is not a valid ObjectId. |
+| `403` | `ACTIVITY_PRIVATE` | The viewer may not see this user's activity. |
+| `404` | `USER_NOT_FOUND` | No user has this ID. |
+
+### GET /api/users/:id/achievements
+
+Added for issue #53 (PBI-26).
+
+Returns compact Steam achievement progress for several SideQuest games at once, for a page of profile history.
+It follows the same rules as [GET /api/users/:id/games/:gameId/achievements](#get-apiusersidgamesgameidachievements) and shares its caches.
+Progress is loaded at most four games at a time.
+
+- Auth: none, but the owner's `activityVisibility` applies; the owner always passes
+- Origin check: no
+
+Query parameters:
+
+| Name | Required | Description |
+| --- | --- | --- |
+| `gameIds` | yes | 1 to 50 comma-separated game ids. Duplicates are ignored. |
+
+Response `200`:
+
+```json
+{ "achievements": { "6650a1b2c3d4e5f6a7b8c9d0": { "unlocked": 12, "total": 40, "hasAchievements": true }, "6650a1b2c3d4e5f6a7b8c9d1": { "unlocked": 3, "total": 30, "hasAchievements": true, "stale": true } } }
+```
+
+`achievements` is keyed by game id.
+A game is left out when no game in the user's synced library matches it, or when Steam failed and nothing is cached for it.
+`stale` appears, as `true`, only when expired cached progress is shown because Steam could not be reached.
+
+It answers `{ "achievements": {} }` when Steam features are not configured, the user has not linked Steam, or their last sync found the Steam profile private.
+
+Errors:
+
+| Status | Code | When |
+| --- | --- | --- |
+| `400` | `INVALID_ID` | `id` or a listed game id is not a valid ObjectId. |
+| `400` | `INVALID_QUERY` | `gameIds` is missing, repeated, empty, or lists more than 50 ids. |
 | `403` | `ACTIVITY_PRIVATE` | The viewer may not see this user's activity. |
 | `404` | `USER_NOT_FOUND` | No user has this ID. |
 
