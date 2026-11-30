@@ -1,6 +1,8 @@
 const { createHash, randomBytes } = require('node:crypto');
 const { Router } = require('express');
 const User = require('sidequest-database/models/User');
+const SteamLibrary = require('sidequest-database/models/SteamLibrary');
+const SteamAchievements = require('sidequest-database/models/SteamAchievements');
 const { HttpError } = require('./http');
 
 const endpoint = 'https://steamcommunity.com/openid/login';
@@ -124,8 +126,13 @@ function createSteamRouter({ requireAuth, frontendOrigin, fetchSteam = fetch }) 
     }
   });
 
+  // Unlinking also purges every cached Steam document for the user, so Steam
+  // data can never outlive the link. The link is removed first: if a purge
+  // fails, the caller gets an error and can safely retry, since this is idempotent.
   router.delete('/', requireAuth, async (req, res) => {
-    await User.updateOne({ _id: req.session.userId }, { $unset: { steamId: '', ...clearPending } });
+    const user = req.session.userId;
+    await User.updateOne({ _id: user }, { $unset: { steamId: '', ...clearPending } });
+    await Promise.all([SteamLibrary.deleteMany({ user }), SteamAchievements.deleteMany({ user })]);
     res.sendStatus(204);
   });
 

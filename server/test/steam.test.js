@@ -1,6 +1,8 @@
 const assert = require('node:assert/strict');
 const { after, before, beforeEach, test } = require('node:test');
 const User = require('sidequest-database/models/User');
+const SteamLibrary = require('sidequest-database/models/SteamLibrary');
+const SteamAchievements = require('sidequest-database/models/SteamAchievements');
 const { requireAuth } = require('../src/auth');
 const { createSteamRouter } = require('../src/steam');
 const { startApi } = require('./helpers/api');
@@ -31,6 +33,7 @@ after(async () => api?.stop());
 
 beforeEach(async () => {
   await api.reset();
+  await Promise.all([SteamLibrary.deleteMany({}), SteamAchievements.deleteMany({})]);
   alice = await api.signIn('alice');
   checks = [];
   steamReply = 'ns:http://specs.openid.net/auth/2.0\nis_valid:true\n';
@@ -142,4 +145,26 @@ test('unsigned-in users cannot start, read, or disconnect a Steam link', async (
   for (const [method, path] of [['GET', '/steam'], ['POST', '/steam/connect'], ['DELETE', '/steam']]) {
     assert.equal((await api.request(path, { method })).status, 401);
   }
+});
+
+test('disconnecting purges only that user\'s cached Steam data and is idempotent', async () => {
+  const returnTo = await begin();
+  assert.equal(await callback(returnTo, assertion(returnTo)), origin + '/profile?steam=linked');
+  const bob = await api.signIn('bob');
+  for (const user of [alice.id, bob.id]) {
+    await SteamLibrary.create([{ user, appId: '620', name: 'Portal 2' }, { user, appId: '400', name: 'Portal' }]);
+    await SteamAchievements.create({ user, appId: '620', total: 51, unlocked: [{ apiName: 'ACH_WAKE_UP' }] });
+  }
+
+  assert.equal((await api.request('/steam', { method: 'DELETE', cookie: alice.cookie })).status, 204);
+  assert.deepEqual(await connection(), { steamId: null });
+  assert.equal(await SteamLibrary.countDocuments({ user: alice.id }), 0);
+  assert.equal(await SteamAchievements.countDocuments({ user: alice.id }), 0);
+  assert.equal(await SteamLibrary.countDocuments({ user: bob.id }), 2);
+  assert.equal(await SteamAchievements.countDocuments({ user: bob.id }), 1);
+
+  // Again with no link, and for a user who never linked: still 204.
+  assert.equal((await api.request('/steam', { method: 'DELETE', cookie: alice.cookie })).status, 204);
+  assert.equal((await api.request('/steam', { method: 'DELETE', cookie: bob.cookie })).status, 204);
+  assert.equal(await SteamLibrary.countDocuments({ user: bob.id }), 0);
 });
