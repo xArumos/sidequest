@@ -27,11 +27,11 @@
   ],
   "users": [
     {"key":"alex","displayName":"Alex Rivera","admin":true,"activityVisibility":"public","wishlistVisibility":"public","bio":"Site admin. Puzzle games, immersive sims, and anything Valve."},
-    {"key":"sam","displayName":"Sam Okafor","activityVisibility":"public","wishlistVisibility":"followers","bio":"Soulslike enjoyer, Stardew modder, chronic backlog grower."},
+    {"key":"sam","displayName":"Sam Okafor","role":"developer","activityVisibility":"public","wishlistVisibility":"followers","bio":"Soulslike enjoyer, Stardew modder, chronic backlog grower."},
     {"key":"jordan","displayName":"Jordan Lee","activityVisibility":"followers","wishlistVisibility":"followers","bio":"Story first. Only my followers see what I am playing."},
     {"key":"riley","displayName":"Riley Chen","activityVisibility":"private","wishlistVisibility":"private","bio":"I keep my activity to myself, but my reviews are public."},
     {"key":"casey","displayName":"Casey Morgan","activityVisibility":"public","wishlistVisibility":"private","bio":"Cozy games and the occasional open-world binge."},
-    {"key":"devon","displayName":"Devon Park","activityVisibility":"public","wishlistVisibility":"public","bio":"Indie developer. Approved developer of Celeste on SideQuest (demo account)."},
+    {"key":"devon","displayName":"Devon Park","role":"developer","activityVisibility":"public","wishlistVisibility":"public","bio":"Indie developer. Approved developer of Celeste on SideQuest (demo account)."},
     {"key":"morgan","displayName":"Morgan Diaz","activityVisibility":"followers","wishlistVisibility":"public","bio":"Competitive shooters and MOBAs. My wishlist is public, the rest is for followers."}
   ],
   "reviews": [

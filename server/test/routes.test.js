@@ -17,6 +17,7 @@ describe('API router table', () => {
     api = await startApi(createApiRouters({ requireAuth, rankingMinCount: 1 }));
     [alice, bob] = await Promise.all([api.signIn('alice'), api.signIn('bob')]);
     game = await Game.create({ title: 'Celeste' });
+    await api.setRole(alice, 'developer');
   });
   after(() => api.stop());
 

@@ -115,7 +115,7 @@ test('library sorts by name and by most recently played', async () => {
 });
 
 test('library rejects bad query parameters', async () => {
-  for (const query of ['?sort=price', '?page=0', '?limit=101', '?limit=abc', '?sort=name&sort=playtime', '?unmatched=yes']) {
+  for (const query of ['?sort=price', '?page=0', '?limit=101', '?limit=abc', '?sort=name&sort=playtime', '?unmatched=yes', '?unplayed=2', '?unmatched=1&unplayed=1']) {
     const result = await library(query);
     assert.equal(result.status, 400, query);
     assert.equal(result.body.error.code, 'INVALID_QUERY');
@@ -318,6 +318,16 @@ describe('catalog matching', () => {
     assert.deepEqual(result.body.games.map(item => item.appId), ['70', '999']);
     assert.equal(result.body.total, 2);
     assert.equal((await library('?unmatched=0')).body.total, 6);
+  });
+
+  test('?unplayed=1 lists only matched games with no playtime', async () => {
+    ownedGames[ALICE_STEAM][0].playtimeMinutes = 0; // Portal 2, matched
+    ownedGames[ALICE_STEAM][5].playtimeMinutes = 0; // Unknown Game, unmatched
+    await sync();
+    const result = await library('?unplayed=1');
+    assert.deepEqual(result.body.games.map(item => item.appId), ['620']);
+    assert.equal(result.body.total, 1);
+    assert.equal((await library('?unplayed=0')).body.total, 6);
   });
 
   test('re-syncing is idempotent: no duplicates and stable game IDs', async () => {

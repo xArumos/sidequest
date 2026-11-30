@@ -25,6 +25,7 @@ Routes that are only planned are marked "Planned".
   - [POST /api/auth/login](#post-apiauthlogin)
   - [POST /api/auth/google](#post-apiauthgoogle)
   - [GET /api/auth/me](#get-apiauthme)
+  - [POST /api/auth/account-type](#post-apiauthaccount-type)
   - [POST /api/auth/logout](#post-apiauthlogout)
 - [Games](#games)
   - [GET /api/games](#get-apigames)
@@ -49,6 +50,7 @@ Routes that are only planned are marked "Planned".
   - [GET /api/users/:id/logs](#get-apiusersidlogs)
   - [GET /api/users/:id/wishlist](#get-apiusersidwishlist)
   - [GET /api/users/:id/games/:gameId/achievements](#get-apiusersidgamesgameidachievements)
+  - [GET /api/users/:id/achievements](#get-apiusersidachievements)
 - [Follows and feed](#follows-and-feed)
   - [POST /api/users/:id/follow](#post-apiusersidfollow)
   - [DELETE /api/users/:id/follow](#delete-apiusersidfollow)
@@ -90,7 +92,8 @@ Each route lists one of these auth requirements:
 | --- | --- | --- |
 | None | Anyone, signed in or not. Some routes show more to the owner or to followers. | - |
 | Signed in | A valid session. | `401 UNAUTHENTICATED` |
-| Approved developer | Signed in, and an admin has approved the caller's developer request for that game. | `401 UNAUTHENTICATED`, then `403 NOT_DEVELOPER` |
+| Developer account | Signed in, and the account's `role` is `developer` (#117). The role is read from the database on every request. | `401 UNAUTHENTICATED`, then `403 DEVELOPER_ROLE_REQUIRED` |
+| Approved developer | A developer account, and an admin has approved the caller's developer request for that game. | `401 UNAUTHENTICATED`, then `403 DEVELOPER_ROLE_REQUIRED`, then `403 NOT_DEVELOPER` |
 | Admin | Signed in, and the account's `admin` flag is set. The flag is read from the database on every request. | `401 UNAUTHENTICATED`, then `403 NOT_ADMIN` |
 
 If the server runs without `SESSION_SECRET`, authentication is disabled.
@@ -237,13 +240,24 @@ These objects appear in several routes.
   "displayName": "player_1",
   "avatarUrl": "",
   "authMethod": "password",
-  "admin": false
+  "admin": false,
+  "role": "regular",
+  "accountTypePending": false
 }
 ```
 
 `username` is `null` for Google accounts.
 `authMethod` is `password` or `google` and was added in #107.
 `admin` is added in #105.
+
+`role` (#117) is `regular` or `developer` and is read from the database on every response, so `GET /api/auth/me` reflects changes on session restore.
+Accounts saved before roles existed report `regular`.
+`developer` is self-declared with a certification, not identity verification, and is separate from game access: the developer routes need both the role and an approved request for the game.
+Admin access is the separate `admin` flag, never a role.
+
+`accountTypePending` (#118) is `true` only for a Google account created by its first sign-in that has not yet chosen an account type with [POST /api/auth/account-type](#post-apiauthaccount-type).
+It stays `true` across refreshes and new sign-ins until the choice is made.
+Password accounts and Google accounts that existed before #118 are never eligible.
 
 **Game summary**:
 
@@ -357,18 +371,23 @@ Body:
 | `username` | string | Trimmed and lowercased, then 3 to 30 of `a-z`, `0-9`, `_`. Must be unique. |
 | `email` | string | Trimmed and lowercased, at most 254 characters, valid address structure. Must be unique among password accounts. |
 | `password` | string | 15 to 128 Unicode code points. Not trimmed. |
+| `role` | string, optional | `regular` or `developer` (#117). Leaving it out creates a regular account, so the original body still works. |
+| `developerCertification` | boolean | Required, and must be `true`, when `role` is `developer`: the user certifies they are a developer or authorized representative of the games they intend to claim. Ignored otherwise. |
 
 Response `201`, with a new session cookie:
 
 ```json
-{ "user": { "id": "6650f1c2a1b2c3d4e5f60718", "email": "player@example.com", "username": "player_1", "displayName": "player_1", "avatarUrl": "", "admin": false } }
+{ "user": { "id": "6650f1c2a1b2c3d4e5f60718", "email": "player@example.com", "username": "player_1", "displayName": "player_1", "avatarUrl": "", "admin": false, "role": "regular", "accountTypePending": false } }
 ```
 
 Errors:
 
 | Status | Code | When |
 | --- | --- | --- |
-| `400` | `INVALID_REGISTRATION` | Not JSON, or any field breaks the rules above. |
+| `400` | `INVALID_REGISTRATION` | Not JSON, or `username`, `email` or `password` breaks the rules above. |
+| `400` | `INVALID_ROLE` | `role` is present but is not `regular` or `developer` (exact, lowercase). `error.fields.role` explains. |
+| `400` | `ROLE_NOT_ALLOWED` | `role` is reserved for administration (`admin`). `error.fields.role` explains. |
+| `400` | `CERTIFICATION_REQUIRED` | `role` is `developer` and `developerCertification` is not `true`. `error.fields.developerCertification` explains. |
 | `409` | `ACCOUNT_EXISTS` | The username, or the email of another password account, is taken. |
 | `429` | `RATE_LIMITED` | Over the sign-in limit. |
 
@@ -389,7 +408,7 @@ Body:
 Response `200`, with a new session cookie:
 
 ```json
-{ "user": { "id": "6650f1c2a1b2c3d4e5f60718", "email": "player@example.com", "username": "player_1", "displayName": "player_1", "avatarUrl": "", "admin": false } }
+{ "user": { "id": "6650f1c2a1b2c3d4e5f60718", "email": "player@example.com", "username": "player_1", "displayName": "player_1", "avatarUrl": "", "admin": false, "role": "regular", "accountTypePending": false } }
 ```
 
 Errors:
@@ -404,6 +423,8 @@ Errors:
 
 Verifies a Google Identity Services ID token, creates the account on first use, and signs it in.
 Accounts are matched only by Google's subject ID, never by email.
+An account created by this request is a `regular` account with `accountTypePending: true` (#118); the example shows one.
+A returning account keeps its stored role and data.
 
 - Auth: none
 - Origin check: yes
@@ -417,7 +438,7 @@ Body:
 Response `200`, with a new session cookie:
 
 ```json
-{ "user": { "id": "6650f1c2a1b2c3d4e5f60720", "email": "player@gmail.com", "username": null, "displayName": "Player One", "avatarUrl": "https://lh3.googleusercontent.com/...", "admin": false } }
+{ "user": { "id": "6650f1c2a1b2c3d4e5f60720", "email": "player@gmail.com", "username": null, "displayName": "Player One", "avatarUrl": "https://lh3.googleusercontent.com/...", "admin": false, "role": "regular", "accountTypePending": true } }
 ```
 
 Errors:
@@ -440,7 +461,7 @@ Use it on page load to restore the session.
 Response `200`:
 
 ```json
-{ "user": { "id": "6650f1c2a1b2c3d4e5f60718", "email": "player@example.com", "username": "player_1", "displayName": "player_1", "avatarUrl": "", "admin": false } }
+{ "user": { "id": "6650f1c2a1b2c3d4e5f60718", "email": "player@example.com", "username": "player_1", "displayName": "player_1", "avatarUrl": "", "admin": false, "role": "regular", "accountTypePending": false } }
 ```
 
 Errors:
@@ -448,6 +469,41 @@ Errors:
 | Status | Code | When |
 | --- | --- | --- |
 | `401` | `UNAUTHENTICATED` | No session, or the account no longer exists. In the second case the session is destroyed and the cookie cleared. |
+
+### POST /api/auth/account-type
+
+Added in #118.
+
+Chooses the account type of a new Google account, once.
+Only an account whose `accountTypePending` is `true` may call it.
+The update is atomic (`accountTypePending: true` is part of the match), so a repeat or a competing request gets `409` and cannot change the role again.
+
+- Auth: signed in
+- Origin check: yes
+
+Body:
+
+| Field | Type | Rules |
+| --- | --- | --- |
+| `role` | string | Required. `regular` or `developer`. |
+| `developerCertification` | boolean | Required, and must be `true`, when `role` is `developer`. Ignored otherwise. |
+
+Response `200`, the updated account with `accountTypePending: false`:
+
+```json
+{ "user": { "id": "6650f1c2a1b2c3d4e5f60720", "email": "player@gmail.com", "username": null, "displayName": "Player One", "avatarUrl": "https://lh3.googleusercontent.com/...", "authMethod": "google", "admin": false, "role": "developer", "accountTypePending": false } }
+```
+
+Errors:
+
+| Status | Code | When |
+| --- | --- | --- |
+| `400` | `INVALID_ROLE` | Not JSON, or `role` is missing or not `regular` or `developer`. |
+| `400` | `ROLE_NOT_ALLOWED` | `role` is reserved for administration (`admin`). |
+| `400` | `CERTIFICATION_REQUIRED` | `role` is `developer` and `developerCertification` is not `true`. |
+| `401` | `UNAUTHENTICATED` | No session. |
+| `403` | `INVALID_ORIGIN` | The Origin check failed. |
+| `409` | `ACCOUNT_TYPE_NOT_PENDING` | The account already chose, or was never eligible (a password account or a Google account that existed before). |
 
 ### POST /api/auth/logout
 
@@ -941,6 +997,44 @@ Errors:
 | `403` | `ACTIVITY_PRIVATE` | The viewer may not see this user's activity. |
 | `404` | `USER_NOT_FOUND` | No user has this ID. |
 
+### GET /api/users/:id/achievements
+
+Added for issue #53 (PBI-26).
+
+Returns compact Steam achievement progress for several SideQuest games at once, for a page of profile history.
+It follows the same rules as [GET /api/users/:id/games/:gameId/achievements](#get-apiusersidgamesgameidachievements) and shares its caches.
+Progress is loaded at most four games at a time.
+
+- Auth: none, but the owner's `activityVisibility` applies; the owner always passes
+- Origin check: no
+
+Query parameters:
+
+| Name | Required | Description |
+| --- | --- | --- |
+| `gameIds` | yes | 1 to 50 comma-separated game ids. Duplicates are ignored. |
+
+Response `200`:
+
+```json
+{ "achievements": { "6650a1b2c3d4e5f6a7b8c9d0": { "unlocked": 12, "total": 40, "hasAchievements": true }, "6650a1b2c3d4e5f6a7b8c9d1": { "unlocked": 3, "total": 30, "hasAchievements": true, "stale": true } } }
+```
+
+`achievements` is keyed by game id.
+A game is left out when no game in the user's synced library matches it, or when Steam failed and nothing is cached for it.
+`stale` appears, as `true`, only when expired cached progress is shown because Steam could not be reached.
+
+It answers `{ "achievements": {} }` when Steam features are not configured, the user has not linked Steam, or their last sync found the Steam profile private.
+
+Errors:
+
+| Status | Code | When |
+| --- | --- | --- |
+| `400` | `INVALID_ID` | `id` or a listed game id is not a valid ObjectId. |
+| `400` | `INVALID_QUERY` | `gameIds` is missing, repeated, empty, or lists more than 50 ids. |
+| `403` | `ACTIVITY_PRIVATE` | The viewer may not see this user's activity. |
+| `404` | `USER_NOT_FOUND` | No user has this ID. |
+
 ## Follows and feed
 
 Follows are one-way and need no approval.
@@ -1052,7 +1146,9 @@ Those entries contain the status with no rating, review text, or removal reason.
 
 Added in #105.
 
-A user asks to be recognized as a developer of a game, and an admin approves or rejects the request.
+From #117 every route in this section needs a developer account (`role: "developer"`); other accounts get `403 DEVELOPER_ROLE_REQUIRED` before any other check.
+A developer account asks to be recognized as a developer of a game, and an admin approves or rejects the request.
+An approval on a regular account grants nothing until an operator sets the role with `npm run set:role` (see `server/README.md`).
 Approved developers can read their games' reviews with filters and remove reviews that break the guidelines.
 A removed review is soft-deleted: it disappears from public reads and from the game's rating, and its author still sees it with the reason.
 
@@ -1063,7 +1159,7 @@ Added in #105.
 Asks to become a developer of a game.
 A user has at most one request per game.
 
-- Auth: signed in
+- Auth: developer account
 - Origin check: yes
 
 Body:
@@ -1093,7 +1189,7 @@ Added in #105.
 Returns the caller's request for a game, or `null`.
 `status` is `pending`, `approved`, or `rejected`.
 
-- Auth: signed in
+- Auth: developer account
 - Origin check: no
 
 Response `200`:
@@ -1109,7 +1205,7 @@ Added in #105.
 Lists the games the caller is an approved developer of, by title.
 It returns an empty list for everyone else.
 
-- Auth: signed in
+- Auth: developer account
 - Origin check: no
 
 Response `200` (not paginated):
@@ -1126,7 +1222,7 @@ Lists reviews across all games the caller is an approved developer of.
 Only logs with a rating or text that have not been removed are included.
 A signed-in user with no approved games gets an empty list.
 
-- Auth: signed in; results cover only games where the caller is an approved developer
+- Auth: developer account; results cover only games where the caller is an approved developer
 - Origin check: no
 
 Query:

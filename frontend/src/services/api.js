@@ -66,6 +66,9 @@ export const api = {
   following: (userId, { page, limit } = {}, signal) => request(`/users/${id(userId)}/following${query({ page, limit })}`, { signal }),
   userLogs: (userId, { page, limit } = {}, signal) => request(`/users/${id(userId)}/logs${query({ page, limit })}`, { signal }),
   userWishlist: (userId, { page, limit } = {}, signal) => request(`/users/${id(userId)}/wishlist${query({ page, limit })}`, { signal }),
+  // First-sign-in account type choice for a new Google account (#118). Resolves to { user }.
+  chooseAccountType: ({ role, developerCertification }) =>
+    request('/auth/account-type', { method: 'POST', body: { role, developerCertification } }),
   // Developer access and review moderation (PBI-32, PBI-33) and admin tooling (#93).
   myDeveloperRequest: (gameId, signal) => request(`/games/${id(gameId)}/developer-requests/me`, { signal }),
   requestDeveloperAccess: (gameId, justification) =>
@@ -83,10 +86,13 @@ export const api = {
   disconnectSteam: () => request('/steam', { method: 'DELETE' }),
   // Steam library and achievements (#44, #45). Each can fail independently of the rest of the app.
   syncSteam: () => request('/steam/sync', { method: 'POST' }),
-  steamLibrary: ({ page, sort, unmatched } = {}, signal) =>
-    request(`/steam/library${query({ page, sort, unmatched: unmatched ? 1 : undefined })}`, { signal }),
+  steamLibrary: ({ page, sort, unmatched, unplayed } = {}, signal) =>
+    request(`/steam/library${query({ page, sort, unmatched: unmatched ? 1 : undefined, unplayed: unplayed ? 1 : undefined })}`, { signal }),
   steamAchievements: (appId, signal) => request(`/steam/achievements/${id(appId)}`, { signal }),
   // #51: a user's achievement progress keyed by SideQuest game; `achievements` is null when there is nothing to show.
   userGameAchievements: (userId, gameId, signal) =>
     request(`/users/${id(userId)}/games/${id(gameId)}/achievements`, { signal }),
+  // #53: compact progress for up to 50 games, `{ achievements: { [gameId]: { unlocked, total, hasAchievements, stale? } } }`.
+  userAchievementsBatch: (userId, gameIds, signal) =>
+    request(`/users/${id(userId)}/achievements${query({ gameIds: gameIds.join(',') })}`, { signal }),
 }

@@ -68,16 +68,22 @@ Every authentication request should use `credentials: 'include'`.
 
 | Method and path | JSON body | Success |
 | --- | --- | --- |
-| `POST /register` | `{ "username": "player_1", "email": "player@example.com", "password": "a long example phrase" }` | `201 { user }`, creates account and session |
+| `POST /register` | `{ "username": "player_1", "email": "player@example.com", "password": "a long example phrase" }`, optionally with `"role": "developer", "developerCertification": true` | `201 { user }`, creates account and session |
 | `POST /login` | `{ "identifier": "player_1", "password": "a long example phrase" }` | `200 { user }`, starts a new session; identifier can also be an email |
 | `POST /google` | `{ "credential": "<Google ID token>" }` | `200 { user }`, creates or finds a Google account and starts a session |
 | `GET /me` | None | `200 { user }`, restores account state from the session |
+| `POST /account-type` | `{ "role": "regular" }` or `{ "role": "developer", "developerCertification": true }` | `200 { user }`, a new Google account's one-time account type choice |
 | `POST /logout` | `{}` | `204`, destroys the session and clears its cookie |
 
-The account shape returned to its own holder is `{ id, username, email, displayName, avatarUrl, authMethod, admin }`.
+The account shape returned to its own holder is `{ id, username, email, displayName, avatarUrl, authMethod, admin, role, accountTypePending }`.
 `authMethod` is `password` or `google`; every account has exactly one.
 `admin` is only ever sent to the account holder and can only be changed with `npm run set:admin`.
 `username` is `null` for Google accounts without one.
+`role` is `regular` or `developer` (#117), read from the database on every response, so session restore reflects the stored value.
+Registration without `role` creates a regular account, so the original body still works; `developer` requires `developerCertification: true`, which records a self-declaration, not identity verification.
+`admin` is never a role: `role: "admin"` is rejected with `ROLE_NOT_ALLOWED`.
+`accountTypePending` (#118) is `true` only for a Google account created on its first sign-in until it calls `POST /account-type`; it survives refreshes and new sign-ins until then.
+That route updates with `findOneAndUpdate({ _id, accountTypePending: true })`, so only one choice ever applies; password accounts, returning Google accounts, and accounts that already chose get `409 ACCOUNT_TYPE_NOT_PENDING`.
 Password accounts initially use their normalized username as the display name and have an empty avatar URL.
 Credential hashes and Google IDs are never included in public user responses.
 
@@ -93,6 +99,9 @@ Login trims and lowercases the identifier and accepts the exact password.
 | Status | Code | Meaning |
 | --- | --- | --- |
 | `400` | `INVALID_REGISTRATION` | Invalid username, email, or password |
+| `400` | `INVALID_ROLE` | `role` is not `regular` or `developer` (registration: present but invalid; account type: missing or invalid, or not JSON) |
+| `400` | `ROLE_NOT_ALLOWED` | `role` is reserved for administration (`admin`) |
+| `400` | `CERTIFICATION_REQUIRED` | `role` is `developer` and `developerCertification` is not `true` |
 | `400` | `INVALID_LOGIN` | Missing or malformed identifier/password |
 | `400` | `INVALID_CREDENTIAL` | Missing or malformed Google credential |
 | `401` | `INVALID_CREDENTIALS` | Unknown password account or incorrect password; same message for both |
@@ -100,6 +109,7 @@ Login trims and lowercases the identifier and accepts the exact password.
 | `401` | `UNAUTHENTICATED` | Missing, expired, tampered, or deleted-user session |
 | `403` | `INVALID_ORIGIN` | Missing or incorrect Origin on a non-GET request |
 | `409` | `ACCOUNT_EXISTS` | Registration username or password-account email is already taken |
+| `409` | `ACCOUNT_TYPE_NOT_PENDING` | `POST /account-type` on an account that already chose or was never eligible |
 | `429` | `RATE_LIMITED` | More than 30 attempts per IP per endpoint per 15 minutes, or the shared write limit below |
 | `503` | `GOOGLE_NOT_CONFIGURED` | Password auth is enabled but Google is not configured |
 | `503` | `AUTH_NOT_CONFIGURED` | Session secret is not configured |
@@ -292,7 +302,7 @@ The key is sent only as the `key` query parameter and is scrubbed from every err
 | Method | Route | Purpose |
 |---|---|---|
 | POST | `/api/steam/sync` | Fetch owned games from Steam and replace the user's cached library. Then matches every cached game to the catalog (`sidequest-database/steamMatch`). Returns `{ syncedAt, gameCount, matchedCount }`. |
-| GET | `/api/steam/library` | The cached library, never calling Steam. `?sort=playtime` (default), `name` or `recent`; `?page`, `?limit` (max 100); `?unmatched=1` lists only games with no catalog match. Returns `{ games, total, page, pages, syncedAt }`; each game has `gameId` (a SideQuest game id, or `null`) and `matchMethod` (`appId`, `title`, or `null`). |
+| GET | `/api/steam/library` | The cached library, never calling Steam. `?sort=playtime` (default), `name` or `recent`; `?page`, `?limit` (max 100); `?unmatched=1` lists only games with no catalog match; `?unplayed=1` lists only matched games with no playtime (backlog candidates for the `/steam` page, #90), and the two cannot be combined. Returns `{ games, total, page, pages, syncedAt }`; each game has `gameId` (a SideQuest game id, or `null`) and `matchMethod` (`appId`, `title`, or `null`). |
 | GET | `/api/steam/achievements/:appId` | The user's progress on one game in their synced library: `{ appId, unlocked, total, hasAchievements, achievements, fetchedAt, stale }`. Each achievement has `apiName`, `name`, `description`, `iconUrl`, `hidden`, `unlocked` and `unlockedAt`. |
 
 Each user can sync once every 5 minutes; an earlier sync answers `429 STEAM_SYNC_COOLDOWN` with `retryAfter` (seconds) and a `Retry-After` header. A private profile answers `403 STEAM_PROFILE_PRIVATE` and releases the cooldown so the user can retry after fixing it; outages and rate limits keep it. The 403 body adds `privacy`: `profile` when the whole Steam profile is private (from `GetPlayerSummaries`' `communityvisibilitystate`), or `gameDetails` when only game details are, with a `message` naming the Steam setting to change. Until a sync succeeds again, `GET /library` answers the same 403; the cached library is kept for when the user fixes it. Steam errors keep the cached library. A rejected key is logged and reported to clients as `503 STEAM_UNAVAILABLE`. Games missing from a sync are removed from the cache. Disconnecting Steam deletes the cache and the cooldown.
@@ -305,9 +315,19 @@ Achievement progress is fetched on first request and cached per user and game fo
 
 Unlike the other Steam data routes it never answers 503, so a game page never breaks because of Steam. It answers `200 { achievements: null }` when Steam is not configured, the owner has not linked Steam, their Steam profile is private, or no synced game matches `gameId`. If Steam fails with nothing cached it answers `200 { achievements: null, unavailable: true }`. Bad ids answer `400 INVALID_ID` and an unknown user `404 USER_NOT_FOUND`. See [docs/api.md](../docs/api.md#get-apiusersidgamesgameidachievements) for the full contract.
 
+`GET /api/users/:id/achievements?gameIds=a,b,c` (#53) is the batch form for profile history: up to 50 game ids, answering `{ achievements: { [gameId]: { unlocked, total, hasAchievements, stale? } } }`. It is served by the same router with the same visibility, link and privacy rules (the shared code is `steamOwner` and `loadProgress`), and loads at most four games at once through the shared `createSteamAchievements()`. Unmatched games and games whose progress Steam failed to give are left out, and every "nothing to show" case answers `{ achievements: {} }`. See [docs/api.md](../docs/api.md#get-apiusersidachievements).
+
+### Steam linking and persona
+
+`src/steam.js` links a Steam account with OpenID (`POST /api/steam/connect`, `GET /api/steam/callback`, `DELETE /api/steam`). Linking needs no API key. `GET /api/steam` answers `{ steamId: null }` when unlinked, or `{ steamId, personaName, avatarUrl, profileUrl }` (#40). The persona comes from `GetPlayerSummaries` and is cached in memory for 10 minutes per Steam ID. Without `STEAM_API_KEY`, or when the call fails, the persona fields are `null` and the request still succeeds; failures are not cached.
+
+`POST /api/steam/connect` is a native form POST. Without a session it redirects `303` to `${frontendOrigin}/login?next=%2Fprofile` instead of answering a JSON 401, and writes nothing (#110). The app-wide Origin check (`requireSameOrigin`) still runs first, so a cross-site POST answers `403 INVALID_ORIGIN`.
+
 ## Developer access and admin tools
 
-A user asks to become a developer of a game with `POST /api/games/:id/developer-requests`.
+Every developer route needs a developer account (`role: "developer"`, #117); other accounts get `403 DEVELOPER_ROLE_REQUIRED`.
+The role is read from the database on every request.
+A developer account asks to become a developer of a game with `POST /api/games/:id/developer-requests`.
 An admin approves or rejects the request on the frontend's `/admin` page, or from the command line:
 
 ```bash
@@ -315,7 +335,14 @@ npm run approve:developer -- --list                     # pending requests with 
 npm run approve:developer -- --id <requestId>           # approve
 npm run approve:developer -- --id <requestId> --reject  # reject or revoke
 npm run set:admin -- --user <username, email, or id>    # grant admin; add --revoke to remove it
+npm run set:role -- --list                              # accounts with approved game access, and their role
+npm run set:role -- --user <username, email, or id> --role developer   # or --role regular
 ```
+
+Game access and the account role are separate.
+Accounts approved for a game before roles existed read as `regular` and are not promoted automatically, so after deploying #117 their developer routes answer `403 DEVELOPER_ROLE_REQUIRED`.
+To migrate them, run `npm run set:role -- --list`, confirm each listed account really is a developer, and set the role with `--role developer`.
+`set:role` changes only the role; approvals stay as they are, and `--role regular` removes developer access without revoking any approval.
 
 Approved developers read reviews of their games under `/api/dev` and can remove a review that breaks the guidelines.
 A removed review is soft-deleted: it is hidden from public reads and from the game's rating, and its author still sees it with the reason.
@@ -340,18 +367,18 @@ A variable set on the command line wins over the same one in `.env`, so `.env` c
 - **Guard:** the script refuses to run unless the database name contains `demo` (any case). It checks `MONGODB_DB_NAME` before connecting, and the live connection's name before the first write. Without `MONGODB_DB_NAME` it would target `sidequest_dev`, so it exits with an error.
 - **Idempotent:** each run deletes and re-inserts users, games, reviews, follows, developer requests, and cached Steam libraries and achievements in the demo database, so running it again resets the demo. Sessions are left alone; old cookies just stop matching a user.
 - **Games:** by default, 24 well-known games (Portal 2, Hades, Celeste, Elden Ring, Baldur's Gate III, …) with their IGDB ids, covers, genres, platforms, release dates, and real Steam app IDs. `--from <db>` instead copies the `games` collection of another database on the same server (read-only; nothing is written to the source) and resets the copied ratings. Demo reviews attach to the built-in titles by Steam app ID, then by title.
-- **Data:** 55 ratings (44 with written reviews), 12 wishlist and 7 backlog entries, 14 follows, one approved developer, one pending developer request for the admin queue, and one review removed by that developer. Twelve games have at least 3 ratings (the default `RANKING_MIN_COUNT`), so Top Rated is full; Slay the Spire, Half-Life 2, Red Dead Redemption 2 and a few others have only one or two ratings and stay off it, which shows the threshold.
+- **Data:** 55 ratings (44 with written reviews), 12 wishlist and 7 backlog entries, 14 follows, two developer accounts (`role: "developer"`), one approved developer, one pending developer request for the admin queue, and one review removed by that developer. Twelve games have at least 3 ratings (the default `RANKING_MIN_COUNT`), so Top Rated is full; Slay the Spire, Half-Life 2, Red Dead Redemption 2 and a few others have only one or two ratings and stay off it, which shows the threshold.
 
 Every account is a password account with the throwaway password `sidequest-demo-password` (demo database only; never reuse it). Sign in with the username:
 
 | Username | Role | Activity | Wishlist | Notes |
 |---|---|---|---|---|
 | `alex_demo` | admin | public | public | Follows sam, jordan, devon. Use `/admin` to decide sam's pending request. |
-| `sam_demo` | player | public | followers | Pending developer request for Stardew Valley. |
+| `sam_demo` | developer account | public | followers | Pending developer request for Stardew Valley. |
 | `jordan_demo` | player | followers | followers | Followed by alex and sam but not casey: alex sees the activity, casey is told it is followers-only. |
 | `riley_demo` | player | private | private | Reviews still show on game pages. |
 | `casey_demo` | player | public | private | Follows alex and sam. |
-| `devon_demo` | approved developer of Celeste | public | public | `/dev` lists Celeste's reviews; removed morgan's spam review. |
+| `devon_demo` | developer account, approved for Celeste | public | public | `/dev` lists Celeste's reviews; removed morgan's spam review. |
 | `morgan_demo` | player | followers | public | Author of the removed review, which they still see marked as removed. |
 
 Password sign-in needs `SESSION_SECRET` (see [Local setup and migration](#local-setup-and-migration)). Steam is not seeded; link a real Steam account during the demo to show it.

@@ -4,6 +4,7 @@ const User = require('sidequest-database/models/User');
 const SteamLibrary = require('sidequest-database/models/SteamLibrary');
 const SteamAchievements = require('sidequest-database/models/SteamAchievements');
 const { HttpError } = require('./http');
+const { isSteamEnabled } = require('./steamConfig');
 
 const endpoint = 'https://steamcommunity.com/openid/login';
 // OpenID 2.0 requires this exact namespace identifier. Steam requests use the HTTPS endpoint above.
@@ -12,6 +13,36 @@ const callbackPath = '/api/steam/callback';
 const linkLifetime = 10 * 60 * 1000;
 const signedFields = ['op_endpoint', 'claimed_id', 'identity', 'return_to', 'response_nonce', 'assoc_handle'];
 const clearPending = { steamLinkHash: '', steamLinkExpiresAt: '' };
+// Persona lookups (#40) are cached per Steam ID so loading a profile costs at
+// most one GetPlayerSummaries call per account every 10 minutes.
+const PERSONA_TTL_MS = 10 * 60 * 1000;
+const PERSONA_CACHE_MAX = 1000;
+const noPersona = { personaName: null, avatarUrl: null, profileUrl: null };
+
+// The persona for a linked Steam ID, or nulls when Steam is disabled or fails.
+// Linking never depends on the Steam Web API, so a failure is never an error.
+function createPersonaLookup({ steamApi, ttlMs = PERSONA_TTL_MS, now = Date.now, logger = console }) {
+  const cache = new Map(); // steamId → { persona, expiresAt }
+  return async function persona(steamId) {
+    if (!steamApi) return noPersona;
+    const hit = cache.get(steamId);
+    if (hit && hit.expiresAt > now()) return hit.persona;
+    let player;
+    try {
+      [player] = await steamApi.getPlayerSummaries(steamId);
+    } catch (error) {
+      logger.error('Steam persona lookup failed:', error.message);
+      return noPersona;
+    }
+    const value = player
+      ? { personaName: player.personaName || null, avatarUrl: player.avatarUrl || null, profileUrl: player.profileUrl || null }
+      : noPersona;
+    cache.delete(steamId);
+    cache.set(steamId, { persona: value, expiresAt: now() + ttlMs });
+    if (cache.size > PERSONA_CACHE_MAX) cache.delete(cache.keys().next().value);
+    return value;
+  };
+}
 
 function linkHash(state, sessionId) {
   return createHash('sha256').update(state).update(sessionId).digest('hex');
@@ -67,8 +98,23 @@ async function verifyAssertion(query, returnTo, fetchSteam) {
   return null;
 }
 
-function createSteamRouter({ requireAuth, frontendOrigin, fetchSteam = fetch }) {
+/**
+ * @param {object} options
+ * @param {Function} options.requireAuth
+ * @param {string} options.frontendOrigin
+ * @param {Function} [options.fetchSteam] fetch for OpenID verification
+ * @param {{ enabled: boolean, apiKey?: string }} [options.steamConfig] config.steam
+ * @param {{ getPlayerSummaries: Function }|null} [options.steamApi] from createSteamApi(); only
+ *   used for the persona, so linking works without it
+ */
+function createSteamRouter({
+  requireAuth, frontendOrigin, fetchSteam = fetch, steamConfig = { enabled: false }, steamApi = null,
+  personaTtlMs = PERSONA_TTL_MS, now = Date.now, logger = console,
+}) {
   const router = Router();
+  const persona = createPersonaLookup({
+    steamApi: isSteamEnabled(steamConfig) ? steamApi : null, ttlMs: personaTtlMs, now, logger,
+  });
   const returnTo = state => `${frontendOrigin}${callbackPath}?state=${state}`;
   router.use((_req, res, next) => {
     res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
@@ -78,10 +124,15 @@ function createSteamRouter({ requireAuth, frontendOrigin, fetchSteam = fetch }) 
   router.get('/', requireAuth, async (req, res) => {
     const user = await User.findById(req.session.userId).select('+steamId').lean();
     if (!user) throw new HttpError(401, 'UNAUTHENTICATED', 'Please sign in.');
-    res.json({ steamId: user.steamId ?? null });
+    if (!user.steamId) return res.json({ steamId: null });
+    return res.json({ steamId: user.steamId, ...await persona(user.steamId) });
   });
 
-  router.post('/connect', requireAuth, async (req, res) => {
+  // A native form POST, so a signed-out browser is sent to sign-in rather than
+  // shown a JSON 401 (#110). It writes nothing without a session. The app-wide
+  // Origin check (requireSameOrigin) runs before this router.
+  router.post('/connect', async (req, res) => {
+    if (!req.session?.userId) return res.redirect(303, `${frontendOrigin}/login?next=%2Fprofile`);
     const state = randomBytes(32).toString('hex');
     const result = await User.updateOne({ _id: req.session.userId, steamId: null }, {
       $set: {

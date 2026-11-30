@@ -77,6 +77,16 @@ describe('demo seed', () => {
     assert.ok(removed.removalReason);
     const approval = await GameDeveloper.findOne({ user: removed.removedBy, game: removed.game, status: 'approved' });
     assert.ok(approval, 'removed by an approved developer of the game');
+    // Developer APIs need the persistent developer role too (#117): devon keeps working.
+    assert.equal((await User.findById(removed.removedBy).lean()).role, 'developer');
+    const devon = await User.findOne({ username: 'devon_demo' }).lean();
+    assert.equal(String(devon._id), String(removed.removedBy));
+    assert.equal(logins.find(login => login.username === 'devon_demo').role, 'developer (approved: celeste)');
+    for (const request of await GameDeveloper.find().lean()) {
+      assert.equal((await User.findById(request.user).lean()).role, 'developer', 'every requester is a developer account');
+    }
+    assert.deepEqual((await User.distinct('role')).sort(), ['developer', 'regular']);
+    assert.equal(await User.countDocuments({ role: 'developer' }), 2);
     const celeste = await Game.findById(removed.game).lean();
     const visible = await Review.find({ game: removed.game, removedAt: null, rating: { $ne: null } }).lean();
     assert.equal(celeste.ratingCount, visible.length);

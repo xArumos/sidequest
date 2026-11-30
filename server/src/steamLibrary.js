@@ -96,6 +96,15 @@ function sendPrivateProfile(res, privacy) {
   return res.status(403).json({ error: { code: 'STEAM_PROFILE_PRIVATE', message: PRIVACY_HELP[privacy], privacy } });
 }
 
+// A boolean query flag: 1/true or 0/false, absent meaning false.
+function flagParam(query, name) {
+  const value = textParam(query, name, { max: 5 });
+  if (!['', '0', '1', 'false', 'true'].includes(value)) {
+    throw new HttpError(400, 'INVALID_QUERY', `${name} must be 1 or 0.`);
+  }
+  return value === '1' || value === 'true';
+}
+
 const notLinked = () => new HttpError(409, 'STEAM_NOT_LINKED', 'Link a Steam account first.');
 
 // Achievement progress for one user and owned game, shared by
@@ -326,13 +335,14 @@ function createSteamLibraryRouter({
     }
     const page = intParam(req.query, 'page', { fallback: 1, min: 1, max: 100000 });
     const limit = intParam(req.query, 'limit', { fallback: 20, min: 1, max: 100 });
-    const unmatched = textParam(req.query, 'unmatched', { max: 5 });
-    if (!['', '0', '1', 'false', 'true'].includes(unmatched)) {
-      throw new HttpError(400, 'INVALID_QUERY', 'unmatched must be 1 or 0.');
-    }
+    const unmatched = flagParam(req.query, 'unmatched');
+    const unplayed = flagParam(req.query, 'unplayed');
+    if (unmatched && unplayed) throw new HttpError(400, 'INVALID_QUERY', 'Use unmatched or unplayed, not both.');
 
     const filter = { user: user._id };
-    if (unmatched === '1' || unmatched === 'true') filter.gameId = null;
+    if (unmatched) filter.gameId = null;
+    // Matched games never played: candidates for the backlog (#90).
+    if (unplayed) Object.assign(filter, { gameId: { $ne: null }, playtimeMinutes: 0 });
     const [entries, total] = await Promise.all([
       SteamLibrary.find(filter).sort(SORTS[sort]).skip((page - 1) * limit).limit(limit).lean(),
       SteamLibrary.countDocuments(filter),
@@ -373,17 +383,49 @@ function createSteamLibraryRouter({
   return router;
 }
 
+const MAX_BATCH_GAMES = 50;
+const BATCH_CONCURRENCY = 4;
+
+// Runs `task` on every item with at most `limit` running at once, in input order.
+async function mapLimit(items, limit, task) {
+  const results = new Array(items.length);
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await task(items[index]);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
+// `?gameIds=a,b,c`: 1 to 50 distinct game ids, or 400.
+function gameIdsParam(query) {
+  const raw = textParam(query, 'gameIds', { max: MAX_BATCH_GAMES * 25 });
+  const ids = [...new Set(raw.split(',').map(id => id.trim()).filter(Boolean))];
+  if (!ids.length || ids.length > MAX_BATCH_GAMES) {
+    throw new HttpError(400, 'INVALID_QUERY', `gameIds must list 1 to ${MAX_BATCH_GAMES} game ids.`);
+  }
+  return ids.map(id => objectIdParam(id, 'game id'));
+}
+
 /**
- * GET /users/:id/games/:gameId/achievements (#51, PBI-26): a user's achievement
+ * The user achievement routes (#51, #53, PBI-26): a user's achievement
  * progress keyed by SideQuest game, for game pages and profiles. Mount at /api.
  *
+ * - GET /users/:id/games/:gameId/achievements: one game, `{ achievements }`
+ *   in the same shape as GET /api/steam/achievements/:appId.
+ * - GET /users/:id/achievements?gameIds=a,b,c: up to 50 games, as
+ *   `{ achievements: { [gameId]: { unlocked, total, hasAchievements, stale? } } }`.
+ *   Games with no matched Steam app, or whose progress Steam failed to give, are left out.
+ *
  * Public, but behind the owner's activity visibility (403 ACTIVITY_PRIVATE).
- * Answers `{ achievements: null }` instead of an error whenever there is nothing
- * to show: Steam is not configured, the owner has not linked Steam, their last
- * sync found the Steam profile private, or no game in their synced library is
- * matched to this game. If Steam fails and nothing is cached it answers
- * `{ achievements: null, unavailable: true }`, so a game page never breaks
- * because of Steam.
+ * Both answer with nothing to show (`null`, or `{}` for the batch) instead of
+ * an error when Steam is not configured, the owner has not linked Steam, or
+ * their last sync found the Steam profile private. If Steam fails and nothing
+ * is cached, the single route answers `{ achievements: null, unavailable: true }`,
+ * so a game page never breaks because of Steam.
  * @param {object} options
  * @param {{ enabled: boolean, apiKey?: string }} options.steamConfig
  * @param {object|null} options.steamApi
@@ -396,28 +438,69 @@ function createUserAchievementsRouter({
   const router = Router();
   const enabled = isSteamEnabled(steamConfig) && Boolean(steamApi);
 
-  router.get('/users/:id/games/:gameId/achievements', async (req, res) => {
-    const gameId = objectIdParam(req.params.gameId, 'game id');
+  // The owner if the viewer may see their activity and there is Steam progress
+  // to show, or null. Throws 404 for an unknown user and 403 ACTIVITY_PRIVATE.
+  async function steamOwner(req) {
     const owner = await findUser(req.params.id, '+steamId +steamPrivacyIssue');
     await assertCanViewActivity(req.session?.userId, owner);
-    if (!enabled || !owner.steamId || owner.steamPrivacyIssue) return res.json({ achievements: null });
+    return enabled && owner.steamId && !owner.steamPrivacyIssue ? owner : null;
+  }
+
+  // Progress for one app, or `{ hidden: true }` when there is nothing to show
+  // and `{ unavailable: true }` when Steam failed with nothing cached.
+  async function loadProgress(owner, appId) {
+    try {
+      return { progress: await achievements.load(owner, appId) };
+    } catch (error) {
+      // Disconnected while we fetched: the same as never linked.
+      if (error instanceof HttpError && error.code === 'STEAM_NOT_LINKED') return { hidden: true };
+      if (!(error instanceof SteamApiError)) throw error;
+      // Steam now says the profile is private: the owner hid it, so show nothing.
+      if (error.code === 'STEAM_PROFILE_PRIVATE') return { hidden: true };
+      if (error.code === 'STEAM_BAD_KEY') logger.error('Steam rejected the configured API key:', error.message);
+      return { unavailable: true };
+    }
+  }
+
+  router.get('/users/:id/games/:gameId/achievements', async (req, res) => {
+    const gameId = objectIdParam(req.params.gameId, 'game id');
+    const owner = await steamOwner(req);
+    if (!owner) return res.json({ achievements: null });
 
     // Several Steam apps can match one game (editions, re-releases): show the most played.
     const entry = await SteamLibrary.findOne({ user: owner._id, gameId })
       .sort({ playtimeMinutes: -1, appId: 1 }).select('appId').lean();
     if (!entry) return res.json({ achievements: null });
 
-    try {
-      return res.json({ achievements: await achievements.load(owner, entry.appId) });
-    } catch (error) {
-      // Disconnected while we fetched: the same as never linked.
-      if (error instanceof HttpError && error.code === 'STEAM_NOT_LINKED') return res.json({ achievements: null });
-      if (!(error instanceof SteamApiError)) throw error;
-      // Steam now says the profile is private: the owner hid it, so show nothing.
-      if (error.code === 'STEAM_PROFILE_PRIVATE') return res.json({ achievements: null });
-      if (error.code === 'STEAM_BAD_KEY') logger.error('Steam rejected the configured API key:', error.message);
-      return res.json({ achievements: null, unavailable: true });
+    const { progress, unavailable } = await loadProgress(owner, entry.appId);
+    if (progress) return res.json({ achievements: progress });
+    return res.json(unavailable ? { achievements: null, unavailable: true } : { achievements: null });
+  });
+
+  router.get('/users/:id/achievements', async (req, res) => {
+    const gameIds = gameIdsParam(req.query);
+    const owner = await steamOwner(req);
+    if (!owner) return res.json({ achievements: {} });
+
+    // As above, the most played matching app for each game.
+    const entries = await SteamLibrary.find({ user: owner._id, gameId: { $in: gameIds } })
+      .sort({ playtimeMinutes: -1, appId: 1 }).select('appId gameId').lean();
+    const appIds = new Map();
+    for (const entry of entries) {
+      const key = String(entry.gameId);
+      if (!appIds.has(key)) appIds.set(key, entry.appId);
     }
+
+    const games = [...appIds];
+    const results = await mapLimit(games, BATCH_CONCURRENCY, ([, appId]) => loadProgress(owner, appId));
+    const body = {};
+    games.forEach(([gameId], index) => {
+      const { progress } = results[index];
+      if (!progress) return;
+      const { unlocked, total, hasAchievements, stale } = progress;
+      body[gameId] = { unlocked, total, hasAchievements, ...(stale && { stale }) };
+    });
+    return res.json({ achievements: body });
   });
 
   return router;
@@ -425,4 +508,5 @@ function createUserAchievementsRouter({
 
 module.exports = {
   createSteamLibraryRouter, createUserAchievementsRouter, createSteamAchievements, SYNC_COOLDOWN_MS, ACHIEVEMENTS_TTL_MS, SCHEMA_TTL_MS, SCHEMA_RETRY_MS,
+  MAX_BATCH_GAMES,
 };

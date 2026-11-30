@@ -149,7 +149,9 @@ it('[TC-STEAM-01] shows the signed-in user’s Steam achievement progress on the
     appId: '504230', unlocked: 12, total: 40, hasAchievements: true, achievements: [], fetchedAt: '2026-11-30T12:00:00.000Z', stale: true,
   } })
   visit(`/games/${celeste.id}`)
-  expect(await screen.findByText(/Steam achievements: 12 \/ 40 unlocked \(may be out of date\)/)).toBeInTheDocument()
+  expect(await screen.findByRole('progressbar', { name: 'Steam achievements: 12 of 40 unlocked' })).toBeInTheDocument()
+  expect(screen.getByText('12 / 40 achievements')).toBeInTheDocument()
+  expect(screen.getByRole('note')).toHaveTextContent('Steam data may be out of date')
   expect(api.userGameAchievements).toHaveBeenCalledWith(user.id, celeste.id, expect.anything())
 })
 it('[TC-STEAM-02] still renders the game page when the Steam achievements call fails', async () => {
@@ -159,7 +161,8 @@ it('[TC-STEAM-02] still renders the game page when the Steam achievements call f
   visit(`/games/${celeste.id}`)
   expect(await screen.findByRole('heading', { name: 'Celeste' })).toBeInTheDocument()
   expect(screen.getByRole('heading', { name: 'Rate and review' })).toBeInTheDocument()
-  expect(screen.queryByText(/Steam achievements/)).not.toBeInTheDocument()
+  expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+  expect(screen.queryByText(/achievements/)).not.toBeInTheDocument()
 })
 it('[TC-FE-APP-17] shows public reviews with links to the reviewer profiles', async () => {
   api.game.mockResolvedValue({ game: { ...celeste, summary: '', reviewCount: 1 } })
@@ -184,6 +187,22 @@ it('[TC-WISH-01] shows a public wishlist and the player’s history', async () =
   visit('/users/u2')
   expect(await screen.findByRole('link', { name: 'Celeste' })).toBeInTheDocument()
   expect(await screen.findByRole('link', { name: 'Hades' })).toBeInTheDocument()
+})
+it('[TC-FRIEND-01] follows another player from their profile', async () => {
+  auth.me.mockResolvedValue(user)
+  api.user.mockResolvedValue({ user: { id: 'u2', displayName: 'Other Player', username: null, avatarUrl: '', bio: '', wishlistVisibility: 'public', followerCount: 0, followingCount: 2, isFollowing: false } })
+  api.follow.mockResolvedValue({ isFollowing: true, followerCount: 1 })
+  visit('/users/u2')
+  await userEvent.click(await screen.findByRole('button', { name: 'Follow' }))
+  expect(api.follow).toHaveBeenCalledWith('u2')
+  expect(await screen.findByRole('link', { name: '1 follower' })).toHaveAttribute('href', '/users/u2/followers')
+})
+it('[TC-FRIEND-01] shows your own follow counts without a follow button', async () => {
+  auth.me.mockResolvedValue(user)
+  api.user.mockResolvedValue({ user: { id: user.id, displayName: user.displayName, followerCount: 5, followingCount: 2, isFollowing: false } })
+  visit('/profile')
+  expect(await screen.findByRole('link', { name: '5 followers' })).toHaveAttribute('href', `/users/${user.id}/followers`)
+  expect(screen.queryByRole('button', { name: 'Follow' })).not.toBeInTheDocument()
 })
 it('[TC-FE-PRIVACY-02] reports an unknown player', async () => {
   visit('/users/unknown')
@@ -437,4 +456,62 @@ it.each([
     expect(screen.queryByRole('button', { name: 'Sync library' })).toBeNull()
   }
   expect(screen.getByRole('link', { name: 'Celeste' })).toBeInTheDocument()
+})
+it('[TC-STEAM-03] shows compact Steam achievement progress beside ratings in profile history', async () => {
+  const hades = { ...celeste, id: 'b'.repeat(24), title: 'Hades' }
+  const tunic = { ...celeste, id: 'c'.repeat(24), title: 'Tunic' }
+  auth.me.mockResolvedValue(user)
+  api.myLogs.mockResolvedValue({ logs: [
+    { id: 'l1', game: celeste, rating: 5, text: '', status: 'played', updatedAt: '2026-10-01T00:00:00.000Z' },
+    { id: 'l2', game: hades, rating: 4, text: '', status: 'played', updatedAt: '2026-10-01T00:00:00.000Z' },
+    { id: 'l3', game: tunic, rating: null, text: '', status: 'backlog', updatedAt: '2026-10-01T00:00:00.000Z' },
+  ], total: 3, page: 1, pages: 1 })
+  api.userAchievementsBatch.mockResolvedValue({ achievements: {
+    [celeste.id]: { unlocked: 12, total: 40, hasAchievements: true },
+    [hades.id]: { unlocked: 0, total: 0, hasAchievements: false },
+  } })
+  visit('/profile')
+  const badge = await screen.findByRole('img', { name: 'Steam achievements: 12 of 40 unlocked' })
+  expect(badge).toHaveTextContent('🏆 12/40')
+  expect(screen.getAllByRole('img', { name: /Steam achievements/ })).toHaveLength(1)
+  expect(api.userAchievementsBatch).toHaveBeenLastCalledWith(user.id, [celeste.id, hades.id, tunic.id], expect.any(AbortSignal))
+})
+it('[TC-STEAM-03] shows badges on public profiles, marking stale progress', async () => {
+  const hades = { ...celeste, id: 'b'.repeat(24), title: 'Hades' }
+  api.user.mockResolvedValue({ user: { id: 'u2', displayName: 'Other Player', username: null, avatarUrl: '', bio: '', wishlistVisibility: 'public' } })
+  api.userLogs.mockResolvedValue({ logs: [{ id: 'l2', game: hades, rating: 5, text: '', status: 'played', updatedAt: '2026-10-01T00:00:00.000Z' }], total: 1, page: 1, pages: 1 })
+  api.userAchievementsBatch.mockResolvedValue({ achievements: { [hades.id]: { unlocked: 3, total: 49, hasAchievements: true, stale: true } } })
+  visit('/users/u2')
+  expect(await screen.findByRole('img', { name: 'Steam achievements: 3 of 49 unlocked (may be out of date)' })).toBeInTheDocument()
+  expect(api.userAchievementsBatch).toHaveBeenCalledWith('u2', [hades.id], expect.any(AbortSignal))
+})
+it('[TC-STEAM-02] keeps profile history when achievement progress is private or fails', async () => {
+  api.user.mockResolvedValue({ user: { id: 'u2', displayName: 'Other Player', username: null, avatarUrl: '', bio: '', wishlistVisibility: 'public' } })
+  api.userLogs.mockResolvedValue({ logs: [{ id: 'l2', game: celeste, rating: 5, text: 'Great.', status: 'played', updatedAt: '2026-10-01T00:00:00.000Z' }], total: 1, page: 1, pages: 1 })
+  api.userAchievementsBatch.mockRejectedValue(new ApiError("This user's activity is private.", 403, 'ACTIVITY_PRIVATE'))
+  visit('/users/u2')
+  expect(await screen.findByText('Great.')).toBeInTheDocument()
+  await waitFor(() => expect(api.userAchievementsBatch).toHaveBeenCalled())
+  expect(screen.queryByRole('img', { name: /Steam achievements/ })).toBeNull()
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+it('[TC-STEAM-04] links to the Steam page from the nav only when Steam is linked', async () => {
+  auth.me.mockResolvedValue(user)
+  api.steamConnection.mockResolvedValue({ steamId: '76561198000000001', personaName: 'Player One', avatarUrl: null, profileUrl: null })
+  visit('/')
+  const nav = await screen.findByRole('navigation', { name: 'Main navigation' })
+  expect(await within(nav).findByRole('link', { name: 'Steam' })).toHaveAttribute('href', '/steam')
+})
+it('[TC-STEAM-04] hides the Steam nav link when Steam is not linked', async () => {
+  auth.me.mockResolvedValue(user)
+  visit('/')
+  const nav = await screen.findByRole('navigation', { name: 'Main navigation' })
+  await within(nav).findByRole('link', { name: 'Profile' })
+  await waitFor(() => expect(api.steamConnection).toHaveBeenCalled())
+  expect(within(nav).queryByRole('link', { name: 'Steam' })).toBeNull()
+})
+it('[TC-STEAM-04] sends signed-out visitors from /steam to sign in', async () => {
+  visit('/steam')
+  expect(await screen.findByRole('heading', { name: /sign in to continue/i })).toBeInTheDocument()
+  expect(api.steamLibrary).not.toHaveBeenCalled()
 })

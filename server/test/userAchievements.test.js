@@ -212,3 +212,113 @@ test('validates both ids and 404s an unknown user', async () => {
   assert.equal(missing.body.error.code, 'USER_NOT_FOUND');
   assert.deepEqual(calls, []);
 });
+
+// GET /api/users/:id/achievements?gameIds=... (#53): compact progress for a
+// page of profile history, under the same rules as the single-game route.
+
+const batch = ({ cookie, user = alice.id, ids = [gameId], prefix = '' } = {}) => (
+  api.request(`${prefix}/users/${user}/achievements?gameIds=${ids.join(',')}`, { cookie })
+);
+
+test('the batch route answers compact progress keyed by game, omitting unmatched games', async () => {
+  const second = newId();
+  const secondApp = String(nextApp++);
+  await SteamLibrary.create({ user: alice.id, appId: secondApp, name: 'Celeste', gameId: second, matchMethod: 'appId' });
+  const unmatched = newId();
+  const first = progress;
+  progress = () => (calls.at(-1)[2] === appId ? first : { appId: secondApp, gameName: 'Celeste', total: 0, unlocked: [] });
+
+  const result = await batch({ cookie: bob.cookie, ids: [gameId, second, unmatched, gameId] });
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body, {
+    achievements: {
+      [gameId]: { unlocked: 1, total: 2, hasAchievements: true },
+      [second]: { unlocked: 0, total: 0, hasAchievements: false },
+    },
+  });
+  assert.equal(progressCalls(), 2, 'duplicate ids are loaded once');
+
+  // Shares the single route's cache.
+  assert.equal((await view()).body.achievements.unlocked, 1);
+  assert.equal(progressCalls(), 2);
+});
+
+test('the batch route picks the most played app and marks stale progress', async () => {
+  const other = String(nextApp++);
+  await SteamLibrary.create({ user: alice.id, appId: other, name: 'Hades (Demo)', gameId, matchMethod: 'title', playtimeMinutes: 600 });
+  await batch();
+  assert.deepEqual(calls[0], ['progress', ALICE_STEAM, other]);
+
+  clock += ACHIEVEMENTS_TTL_MS;
+  progress = () => { throw new SteamApiError('STEAM_UNAVAILABLE', 'Steam timed out.'); };
+  assert.deepEqual((await batch()).body, { achievements: { [gameId]: { unlocked: 1, total: 2, hasAchievements: true, stale: true } } });
+});
+
+test('the batch route leaves out games whose progress Steam failed to give', async () => {
+  for (const code of ['STEAM_UNAVAILABLE', 'STEAM_PROFILE_PRIVATE', 'STEAM_BAD_KEY']) {
+    progress = () => { throw new SteamApiError(code, 'Steam failed.'); };
+    const result = await batch();
+    assert.equal(result.status, 200, code);
+    assert.deepEqual(result.body, { achievements: {} });
+  }
+  assert.equal(errors.length, 1, 'a bad key is logged');
+});
+
+test('the batch route loads at most four games at once', async () => {
+  const ids = [gameId];
+  for (let i = 0; i < 9; i++) {
+    const id = newId();
+    ids.push(id);
+    await SteamLibrary.create({ user: alice.id, appId: String(nextApp++), name: `Game ${i}`, gameId: id, matchMethod: 'appId' });
+  }
+  let running = 0;
+  let peak = 0;
+  progress = async () => {
+    running++;
+    peak = Math.max(peak, running);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    running--;
+    return { appId, gameName: 'Any', total: 0, unlocked: [] };
+  };
+  const result = await batch({ ids });
+  assert.equal(Object.keys(result.body.achievements).length, 10);
+  assert.equal(peak, 4);
+});
+
+test('the batch route follows the same privacy and link rules', async () => {
+  await setVisibility('private');
+  for (const cookie of [bob.cookie, undefined]) {
+    const result = await batch({ cookie });
+    assert.equal(result.status, 403);
+    assert.equal(result.body.error.code, 'ACTIVITY_PRIVATE');
+  }
+  assert.equal((await batch({ cookie: alice.cookie })).status, 200);
+  await setVisibility('public');
+  calls = [];
+
+  await User.updateOne({ _id: alice.id }, { $set: { steamPrivacyIssue: 'gameDetails' } });
+  assert.deepEqual((await batch()).body, { achievements: {} });
+  await User.updateOne({ _id: alice.id }, { $unset: { steamPrivacyIssue: '', steamId: '' } });
+  assert.deepEqual((await batch()).body, { achievements: {} });
+  assert.deepEqual((await batch({ prefix: '/off' })).body, { achievements: {} });
+  assert.deepEqual(calls, []);
+});
+
+test('the batch route validates gameIds and 404s an unknown user', async () => {
+  const tooMany = Array.from({ length: 51 }, () => newId());
+  const queries = [
+    '', '?gameIds=', '?gameIds=nope', `?gameIds=${gameId},nope`,
+    `?gameIds=${tooMany.join(',')}`, `?gameIds=${gameId}&gameIds=${gameId}`,
+  ];
+  for (const query of queries) {
+    const result = await api.request(`/users/${alice.id}/achievements${query}`);
+    assert.equal(result.status, 400, query);
+    assert.ok(['INVALID_ID', 'INVALID_QUERY'].includes(result.body.error.code), query);
+  }
+  assert.equal((await batch({ ids: Array.from({ length: 50 }, () => newId()) })).status, 200, '50 is allowed');
+  assert.equal((await batch({ user: 'nope' })).status, 400);
+  const missing = await batch({ user: String(newId()) });
+  assert.equal(missing.status, 404);
+  assert.equal(missing.body.error.code, 'USER_NOT_FOUND');
+  assert.deepEqual(calls, []);
+});
