@@ -1,54 +1,65 @@
 # SideQuest frontend
 
-Existing React 19 / Vite application. The gaming theme and route structure are preserved.
+The React 19 single-page app for SideQuest, built with Vite. It talks to the Express API under `/api` and holds no business rules of its own: validation, privacy and ownership checks all happen on the server.
 
 ## Run locally
 
-Install with `npm ci` in this directory, then `npm run dev`. Start the merged API and MongoDB using the root README. Vite proxies `/api` to `http://localhost:5000` by default. Override `API_PROXY_TARGET` in a frontend `.env.local` if needed.
+Start MongoDB and the API first (see the [root README](../README.md)), then:
 
-Merge the values from `.env.example` into a frontend `.env.local` (preserve any existing settings):
+```bash
+npm ci
+npm run dev        # http://localhost:5173, proxies /api to http://localhost:5000
+```
 
-- `VITE_GOOGLE_CLIENT_ID`: optional public Google web OAuth client ID override. When empty, development/build configuration reuses root `GOOGLE_CLIENT_ID`. Only that public ID is exposed; server secrets are never included.
-- `VITE_API_BASE_URL`: optional browser-facing API origin; empty uses same-origin `/api`.
-- `API_PROXY_TARGET`: development proxy target, never included in browser code.
+Optional settings go in `frontend/.env.local` (see `.env.example`):
 
-Restart Vite after changing environment settings. Configure the frontend's exact browser origin in server `FRONTEND_ORIGIN` and Google authorized JavaScript origins. Use `localhost` consistently for browser-facing development URLs so session cookies work. Server `SESSION_SECRET`, database credentials, and Twitch secrets belong only on the server.
+| Variable | Purpose |
+| --- | --- |
+| `VITE_GOOGLE_CLIENT_ID` | Public Google web client ID. When empty, Vite reuses `GOOGLE_CLIENT_ID` from the root `.env`. |
+| `VITE_API_BASE_URL` | API origin when it isn't served under the same origin. Empty means same-origin `/api`. |
+| `API_PROXY_TARGET` | Where the dev server proxies `/api`. Never exposed to the browser. |
 
-Production needs HTTPS and a same-site API for the backend's SameSite=Lax session cookie. With an empty API base, configure the host to reverse proxy `/api` to Express. Configure SPA history fallback to `index.html` for application routes. Vite's proxy only applies to the development server.
+Restart Vite after changing them, and keep the server's `FRONTEND_ORIGIN` set to the address you open in the browser so the session cookie works.
 
-## Available functionality
+## Structure
 
-- Google creates an account on first sign-in; returning users reuse their account.
-- Password accounts use `POST /api/auth/register` and `POST /api/auth/login` from merged backend PR #18. Google and password accounts remain separate.
-- Both methods use the same existing session restoration/logout flow.
-- Startup restores the HttpOnly cookie session through `GET /api/auth/me`.
-- `POST /api/auth/google` exchanges Google's callback credential for the session.
-- `POST /api/auth/logout` clears the session; UI state changes only on success.
-- Profile displays `displayName` and `email` from the API. Credentials are not saved in browser storage.
-- Protected routes wait for session restoration. Errors support retry.
+```
+src/
+  main.jsx          mounts <App/> inside the router
+  App.jsx           auth state, the shared library (wishlist/backlog/ratings) and the routes; most pages live here
+  pages/            larger pages: developer dashboard, follower lists, Steam library, community guidelines
+  components/       reusable pieces: game cards, rating input, review form, Steam widgets, dialogs, layout
+  services/         API client (api.js), auth calls (auth.js) and data-loading hooks
+  utils/            small pure helpers for games, reviews and Steam data
+  test/setup.js     Vitest + Testing Library setup
+e2e/real/           Playwright specs against the real API (see the root README)
+```
 
-Password registration/login use the backend supplied by merged PR #18. Set a private root `SESSION_SECRET`, run the documented authentication index migration for existing databases, and restart the API to enable them. Google is optional for password accounts. Registration validates username, email, 15–128 Unicode code points, and confirmation; only username/email/password are sent. Google sign-in works with the existing Google API in main and PR #18, independently of the password endpoints. It still needs matching client/origin configuration and a running API.
+## Pages
 
-Catalog, reviews, rankings, wishlist, backlog, profile editing/history, and shared wishlist APIs have not been implemented in the inspected remote branches. These routes show unavailable states and disable persistence rather than use fixture data. Existing `src/data/mockData.js` remains preserved but is not imported into the application. The review form supports local drafting and validation; publishing defaults to disabled. Do not enable it until a real API contract and persistence callback exist.
+| Route | Page |
+| --- | --- |
+| `/` | Landing page; signed-in users also see the activity feed |
+| `/login`, `/register` | Password and Google sign-in |
+| `/games`, `/games/:gameId` | Catalog search, filters and sorting; game details with ratings and reviews |
+| `/rankings` | Top-rated games that meet the minimum rating count |
+| `/profile`, `/profile/edit` | Your profile, history and privacy settings |
+| `/wishlist`, `/backlog` | Your lists |
+| `/users/:userId` (+ `/followers`, `/following`) | Another player's public profile and follows |
+| `/steam` | Linked Steam library and achievements |
+| `/dev` | Review dashboard for approved developers |
+| `/admin` | Developer access requests (admins only) |
 
-PR #10 proposes whole-number ratings 1–5, review text up to 2,000 characters, one record per user/game, and a single `status` including `wishlist` and `backlog`. It does **not** support independent simultaneous wishlist/backlog memberships. Confirm the merged contract before wiring those controls. `ratingCount` counts ratings, not necessarily written reviews; a most-reviewed ranking needs an actual review-count contract.
+## Scripts
 
-## Validation
+| Script | What it does |
+| --- | --- |
+| `npm run dev` | Dev server with hot reload |
+| `npm run build` / `npm run preview` | Production build to `dist/` and a local preview of it |
+| `npm run lint` | oxlint |
+| `npm test` / `npm run test:watch` | Component tests (Vitest, jsdom, React Testing Library) |
+| `npm run test:coverage` | Component tests with V8 coverage |
+| `npm run test:e2e` | Playwright against the real API and an in-memory MongoDB |
+| `npm run test:e2e:install` | Install the pinned Chromium for Playwright (once) |
 
-- `npm run build`
-- `npm run lint`
-- `npm test`
-
-Frontend tests cover session loading/restoration, Google callback integration, auth errors, logout failure/success, expiration, protected routes, navigation, filter reset, rankings selection, privacy-safe unavailable states, and review validation/draft retention. Mocked frontend requests do not establish browser cookie or Google production configuration correctness.
-
-See [Sprint 1 status](../docs/sprint1-frontend-status.md) and [copy-ready team reports](../docs/sprint1-team-issues.md).
-
-## Sprint 1 automated testing
-
-See [the testing guide](docs/testing/FRONTEND_TESTING_GUIDE.md) for Docker-free component tests, measured coverage, responsive Chrome checks, and the spreadsheet traceability/results documentation.
-
-The existing coursework testing documents record the earlier validated revision. See [the authentication integration review](docs/authentication-integration-review.md) for the newer frontend changes and their validation.
-
-Google is presented first on login and registration. SDK failures/timeouts have an in-page retry. Run `PLAYWRIGHT_CHANNEL=chrome npm run test:google-browser --prefix frontend` from the repository root for the controlled Google UI/browser flow.
-
-The Google option remains visible on login/registration even when no public client ID is configured. In that case it is disabled without a configuration banner; with a valid ID the official Google SDK button replaces it.
+Tests sit next to the code they cover as `*.test.jsx`. The Sprint 1 frontend test plan and results are in [docs/testing](docs/testing/FRONTEND_TESTING_GUIDE.md); the project-wide test cases are in [docs/test-cases.md](../docs/test-cases.md).
