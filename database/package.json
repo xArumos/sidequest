@@ -8,13 +8,15 @@
   },
   "scripts": {
     "check": "node --env-file-if-exists=../.env scripts/check.js",
-    "test": "vitest run"
+    "test": "vitest run",
+    "lint": "oxlint"
   },
   "dependencies": {
     "mongoose": "^9.12.3"
   },
   "devDependencies": {
     "mongodb-memory-server": "^11.3.0",
+    "oxlint": "^1.96.0",
     "vitest": "^5.0.5"
   }
 }

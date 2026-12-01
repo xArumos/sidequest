@@ -13,5 +13,3 @@ scripts/cloudflared/*
 !scripts/cloudflared/config.yml.example
 # demo_up.sh logs and PIDs
 .demo/
-# Stray Vite cache from before the frontend moved to frontend/ (#88)
-client/
