@@ -1,3 +1,4 @@
+// Previous / "Page X of Y" / Next controls. Hidden when everything fits on one page.
 export default function Pager({ page, pages, onPage }) {
   if (!pages || pages <= 1) return null
   return <div className="inline-actions pager">

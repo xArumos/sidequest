@@ -1,3 +1,5 @@
+// The Steam panel on the profile page (PBI-23 to 27): connect or disconnect Steam, sync
+// the library, and explain what went wrong (private profile, Steam down, cooldown).
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '../services/api'
@@ -7,6 +9,7 @@ import {
 } from '../utils/steam'
 import SteamLibrary from './SteamLibrary'
 
+// Messages for the ?steam=<result> the server adds when Steam sends the user back.
 const messages = {
   cancelled: 'Steam sign-in was cancelled.',
   expired: 'This connection attempt expired. Start again to connect Steam.',
@@ -22,6 +25,7 @@ function syncErrorMessage(error) {
   return error.message
 }
 
+// Step-by-step instructions for making Steam game details public, with a retry button.
 function PrivacyHelp({ error, onRetry, retrying }) {
   return <div className="steam-privacy" role="alert">
     <p>{error.message || 'Your Steam game details are private, so SideQuest cannot read your library.'}</p>
@@ -39,6 +43,8 @@ function PrivacyHelp({ error, onRetry, retrying }) {
   </div>
 }
 
+// Shows "Connect Steam" when no account is linked; otherwise the Steam profile, Sync and
+// Disconnect buttons, and the synced library.
 export default function SteamConnection() {
   const { data, error: statusError, loading, reload } = useApi(api.steamConnection, [])
   const [params, setParams] = useSearchParams()
@@ -51,8 +57,9 @@ export default function SteamConnection() {
   const [syncError, setSyncError] = useState(null)
   const [libraryVersion, setLibraryVersion] = useState(0)
   const account = disconnected ? null : data
-  const result = params.get('steam')
-  const callbackMessage = Object.hasOwn(messages, result) ? messages[result] : ''
+  // The outcome of a Steam sign-in that just returned here, e.g. ?steam=linked.
+  const steamResult = params.get('steam')
+  const callbackMessage = Object.hasOwn(messages, steamResult) ? messages[steamResult] : ''
   const avatarUrl = secureUrl(account?.avatarUrl)
   const profileUrl = secureUrl(account?.profileUrl)
 
@@ -124,8 +131,8 @@ export default function SteamConnection() {
         {loading && 'Checking your Steam connection…'}
         {connecting && 'Opening Steam sign-in…'}
         {disconnected && !connecting && 'Steam account disconnected.'}
-        {result === 'cancelled' && callbackMessage}
-        {result === 'linked' && !loading && !disconnecting && account?.steamId && 'Steam sign-in completed.'}
+        {steamResult === 'cancelled' && callbackMessage}
+        {steamResult === 'linked' && !loading && !disconnecting && account?.steamId && 'Steam sign-in completed.'}
         {disconnecting && 'Disconnecting Steam…'}
       </div>
       {statusError && <div>
@@ -133,7 +140,7 @@ export default function SteamConnection() {
         <button type="button" className="secondary-button" onClick={reload}>Try again</button>
       </div>}
       {error && <p role="alert">{error}</p>}
-      {callbackMessage && result !== 'cancelled' && <p role="alert">{callbackMessage}</p>}
+      {callbackMessage && steamResult !== 'cancelled' && <p role="alert">{callbackMessage}</p>}
       {!loading && !statusError && (account?.steamId ? <>
         <div className="steam-persona">
           {avatarUrl && <img src={avatarUrl} width="48" height="48" alt="" referrerPolicy="no-referrer" />}
@@ -161,7 +168,7 @@ export default function SteamConnection() {
           ? <PrivacyHelp error={syncError} onRetry={sync} retrying={syncing} />
           : <p role="alert">{syncErrorMessage(syncError)}</p>)}
       </> : <>
-        {result === 'linked' && <p role="alert">
+        {steamResult === 'linked' && <p role="alert">
           SideQuest could not confirm the Steam connection.{' '}
           <button type="button" className="secondary-button" onClick={reload}>Check again</button>
         </p>}

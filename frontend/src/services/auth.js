@@ -1,5 +1,11 @@
+// Calls to the /api/auth routes: restore the session, sign in (Google or password),
+// register and log out. Every call resolves to the signed-in user, or throws ApiError.
+// The session itself is an HttpOnly cookie, so nothing is stored in the browser here.
+
+// API origin; empty means same-origin /api (the Vite proxy in dev, one server in the demo).
 const baseUrl = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
 
+// An error the UI can show: a readable message plus the HTTP status and API error code.
 export class ApiError extends Error {
   constructor(message, status, code) {
     super(message)
@@ -8,6 +14,8 @@ export class ApiError extends Error {
   }
 }
 
+// Sends one auth request with the session cookie and turns every failure (network,
+// server error, malformed reply) into an ApiError with a message fit for the user.
 async function request(path, options = {}) {
   let response
   try {
@@ -35,6 +43,8 @@ async function request(path, options = {}) {
   return result.user
 }
 
+// `login` is Google sign-in (it sends Google's credential); `passwordLogin` takes
+// { identifier, password }, where identifier is a username or an email.
 export const auth = {
   me: (signal) => request('me', { signal }),
   login: (credential) => request('google', {

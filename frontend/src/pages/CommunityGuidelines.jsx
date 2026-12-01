@@ -1,3 +1,5 @@
+// Static page (/community-guidelines): the rules reviews must follow. Developers cite
+// them when removing a review.
 export default function CommunityGuidelines() {
   return (
     <article className="content-section card-panel community-guidelines">

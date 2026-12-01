@@ -1,6 +1,11 @@
+// "Continue with Google" button, using Google Identity Services. Google's script is
+// loaded on first use; when it returns a credential, onCredential sends it to our API.
 import { useEffect, useRef, useState } from 'react'
 
+// Shared across mounts so the script is only added to the page once.
 let scriptPromise
+// Loads Google's sign-in script and resolves to its `accounts.id` API. Gives up after
+// 15 s (blocked by an extension or offline); a failed load can be retried.
 function loadGoogle() {
   if (window.google?.accounts?.id) return Promise.resolve(window.google.accounts.id)
   if (!scriptPromise) {
@@ -25,15 +30,18 @@ function loadGoogle() {
   return scriptPromise
 }
 
+// Without a configured client ID it shows a disabled placeholder button.
 export default function GoogleSignIn({ onCredential, busy }) {
   const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || import.meta.env.SIDEQUEST_GOOGLE_CLIENT_ID
   const container = useRef(null)
-  const callback = useRef(onCredential)
-  const pending = useRef(busy)
+  // Google keeps the callback from initialize(), so read the latest props through refs.
+  const onCredentialRef = useRef(onCredential)
+  const busyRef = useRef(busy)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(Boolean(clientId))
-  const [attempt, setAttempt] = useState(0)
-  useEffect(() => { callback.current = onCredential; pending.current = busy }, [onCredential, busy])
+  const [loadAttempt, setLoadAttempt] = useState(0)
+  useEffect(() => { onCredentialRef.current = onCredential; busyRef.current = busy }, [onCredential, busy])
+  // Load the script, then draw Google's button into `container`. Reruns on "Retry".
   useEffect(() => {
     if (!clientId) return
     let active = true
@@ -43,12 +51,12 @@ export default function GoogleSignIn({ onCredential, busy }) {
         client_id: clientId,
         auto_select: false,
         callback: ({ credential } = {}) => {
-          if (!active || pending.current) return
+          if (!active || busyRef.current) return
           if (typeof credential !== 'string' || !credential.trim()) {
             setError('Google did not return a sign-in credential. Please try again.')
             return
           }
-          callback.current(credential)
+          onCredentialRef.current(credential)
         },
       })
       id.renderButton(container.current, { theme: 'outline', size: 'large', text: 'continue_with', shape: 'pill', width: 240 })
@@ -57,7 +65,7 @@ export default function GoogleSignIn({ onCredential, busy }) {
       if (active) { setError(error.message); setLoading(false) }
     })
     return () => { active = false }
-  }, [clientId, attempt])
+  }, [clientId, loadAttempt])
   if (!clientId) return <div className="google-signin">
     <button type="button" className="google-signin-placeholder" disabled>
       <svg className="google-signin-icon" viewBox="0 0 18 18" aria-hidden="true" focusable="false">
@@ -75,7 +83,7 @@ export default function GoogleSignIn({ onCredential, busy }) {
     {busy && <p role="status">Signing in…</p>}
     {error && <>
       <p role="alert">{error}</p>
-      <button type="button" className="secondary-button" disabled={busy} onClick={() => { setError(''); setLoading(true); setAttempt(value => value + 1) }}>Retry Google sign-in</button>
+      <button type="button" className="secondary-button" disabled={busy} onClick={() => { setError(''); setLoading(true); setLoadAttempt(value => value + 1) }}>Retry Google sign-in</button>
     </>}
   </div>
 }

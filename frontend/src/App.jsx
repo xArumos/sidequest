@@ -1,3 +1,7 @@
+// The SideQuest single-page app: session state, the signed-in user's library, and every
+// route. Most pages are defined in this file; larger ones live in ./pages. All data
+// comes from the API through ./services/api, and the server enforces every rule (who
+// may see or change what), so these components only display and submit.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import './App.css'
@@ -26,6 +30,7 @@ import FollowListPage from './pages/FollowListPage'
 import { ActionStatus, AdminPage, DeveloperAccess, DeveloperDashboard, DeveloperModeration, DeveloperPage } from './pages/DeveloperPages'
 import { formatDate, ratingLabel, stars } from './utils/games'
 
+// Catalog sort options: [API sort value, menu label]. Must match the server's SORTS.
 const SORTS = [
   ['title', 'Title (A–Z)'],
   ['top', 'Highest rated'],
@@ -33,9 +38,12 @@ const SORTS = [
   ['popular', 'Most rated'],
   ['newest', 'Newest'],
 ]
+// Display names for the play statuses stored on a log.
 const STATUS_LABELS = { wishlist: 'Wishlist', backlog: 'Backlog', playing: 'Playing', played: 'Played' }
+// Games per page on the discovery grid.
 const PAGE_SIZE = 24
 
+// Renders its children only for a signed-in user; anyone else is redirected.
 // `signedOutTo` is where a signed-out visitor goes instead, e.g. home after deleting their account.
 function ProtectedRoute({ isAuthenticated, signedOutTo = '/login', children }) {
   if (!isAuthenticated) {
@@ -47,11 +55,16 @@ function ProtectedRoute({ isAuthenticated, signedOutTo = '/login', children }) {
 
 // The signed-in user's wishlist/backlog/playing/played status per game. One
 // record holds one status, so adding to the wishlist moves a game off the backlog.
+// Returns the status map, the games with a save in flight, a `version` that bumps after
+// every change (pages list it as a dependency to reload), and the two updaters.
 function useLibrary(isAuthenticated) {
   const [statuses, setStatuses] = useState({})
   const [pending, setPending] = useState({})
   const [version, setVersion] = useState(0)
+  // Reload every status (50 per request) whenever the user signs in or out.
   useEffect(() => {
+    // Clear at once so a signed-out view never shows the previous user's statuses.
+    // (oxlint flags setState in an effect; here it is deliberate.)
     setStatuses({})
     if (!isAuthenticated) return undefined
     const controller = new AbortController()
@@ -67,6 +80,7 @@ function useLibrary(isAuthenticated) {
     loadAll().catch(() => {})
     return () => controller.abort()
   }, [isAuthenticated])
+  // Saves a game's status (null removes it) and updates the map from the server's reply.
   const setStatus = useCallback(async (gameId, status) => {
     setPending(previous => ({ ...previous, [gameId]: true }))
     try {
@@ -82,11 +96,12 @@ function useLibrary(isAuthenticated) {
       setPending(previous => { const next = { ...previous }; delete next[gameId]; return next })
     }
   }, [])
-  const forget = useCallback(gameId => {
+  // Drops a game's status locally after its whole log was deleted elsewhere.
+  const clearLocalStatus = useCallback(gameId => {
     setStatuses(previous => { const next = { ...previous }; delete next[gameId]; return next })
     setVersion(value => value + 1)
   }, [])
-  return { statuses, pending, version, setStatus, forget }
+  return { statuses, pending, version, setStatus, clearLocalStatus }
 }
 
 // What a followed player did, e.g. "reviewed", for one feed entry.
@@ -138,9 +153,12 @@ function ActivityFeed() {
   )
 }
 
+// Home page (/): intro, live catalog highlights (top rated, most rated, how many games
+// were imported), the activity feed for signed-in users, and a few featured games.
 function LandingPage({ isAuthenticated, wishlistProps }) {
   const { data: catalog, error: catalogError, loading: loadingCatalog, reload: reloadCatalog } =
     useApi(api.gameCatalogSummary, [])
+  // Refresh the imported-games count when the tab regains focus, e.g. after an import.
   useEffect(() => {
     window.addEventListener('focus', reloadCatalog)
     return () => window.removeEventListener('focus', reloadCatalog)
@@ -232,15 +250,19 @@ function LandingPage({ isAuthenticated, wishlistProps }) {
   )
 }
 
+// Sign-in (/login) and registration (/register) with a password or Google. The form
+// checks the same rules as the server first so mistakes are reported without a request.
 function LoginPage({ isAuthenticated, onLogin, onPasswordLogin, onRegister, busy, registering = false }) {
   const [error, setError] = useState('')
   const [developer, setDeveloper] = useState(false)
   const googleConfigured = Boolean(import.meta.env.VITE_GOOGLE_CLIENT_ID || import.meta.env.SIDEQUEST_GOOGLE_CLIENT_ID)
   if (isAuthenticated) return <Navigate to="/profile" replace />
+  // Google returned a credential: exchange it for a session.
   async function signIn(credential) {
     setError('')
     try { await onLogin(credential) } catch (error) { setError(error.message) }
   }
+  // Password form: validate, then register or log in.
   async function submit(event) {
     event.preventDefault()
     setError('')
@@ -303,6 +325,7 @@ function LoginPage({ isAuthenticated, onLogin, onPasswordLogin, onRegister, busy
   </div></section>
 }
 
+// Catalog browser (/games): title search, genre and platform filters, sorting and paging.
 function GameDiscoveryPage({ wishlistProps }) {
   const [search, setSearch] = useState('')
   const [query, setQuery] = useState('')
@@ -310,6 +333,7 @@ function GameDiscoveryPage({ wishlistProps }) {
   const [genre, setGenre] = useState('')
   const [platform, setPlatform] = useState('')
   const [page, setPage] = useState(1)
+  // Debounce typing: search 300 ms after the last keystroke, not on every key.
   useEffect(() => {
     const timer = setTimeout(() => { setQuery(search.trim()); setPage(1) }, 300)
     return () => clearTimeout(timer)
@@ -317,7 +341,8 @@ function GameDiscoveryPage({ wishlistProps }) {
   const filters = useApi(signal => api.gameFilters(signal), [])
   const results = useApi(signal => api.games({ q: query, genre, platform, sort, page, limit: PAGE_SIZE }, signal),
     [query, genre, platform, sort, page])
-  const change = setter => event => { setter(event.target.value); setPage(1) }
+  // A <select> handler that sets one filter and goes back to page 1.
+  const setFilterAndResetPage = setter => event => { setter(event.target.value); setPage(1) }
   function reset() {
     setSearch(''); setQuery(''); setGenre(''); setPlatform(''); setSort('title'); setPage(1)
   }
@@ -339,17 +364,17 @@ function GameDiscoveryPage({ wishlistProps }) {
           maxLength={100}
         />
 
-        <select value={genre} onChange={change(setGenre)} aria-label="Filter by genre">
+        <select value={genre} onChange={setFilterAndResetPage(setGenre)} aria-label="Filter by genre">
           <option value="">All genres</option>
           {filters.data?.genres.map((entry) => <option key={entry} value={entry}>{entry}</option>)}
         </select>
 
-        <select value={platform} onChange={change(setPlatform)} aria-label="Filter by platform">
+        <select value={platform} onChange={setFilterAndResetPage(setPlatform)} aria-label="Filter by platform">
           <option value="">All platforms</option>
           {filters.data?.platforms.map((entry) => <option key={entry} value={entry}>{entry}</option>)}
         </select>
 
-        <select value={sort} onChange={change(setSort)} aria-label="Sort games">
+        <select value={sort} onChange={setFilterAndResetPage(setSort)} aria-label="Sort games">
           {SORTS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
       </div>
@@ -375,17 +400,22 @@ function GameDiscoveryPage({ wishlistProps }) {
   )
 }
 
+// Route wrapper for /games/:gameId. Keying by id remounts GameDetails when the URL moves
+// to another game, so no state (review page, messages) carries over.
 function GameDetailsPage(props) {
   const { gameId } = useParams()
   return <GameDetails key={gameId} gameId={gameId} {...props} />
 }
 
+// One game's page: details and rating, the user's own status buttons and review form,
+// community reviews (10 per page), and moderation tools for the game's developers.
 function GameDetails({ gameId, isAuthenticated, userId, developerGames, library, onError }) {
   const [reviewPage, setReviewPage] = useState(1)
   const [moderationResult, setModerationResult] = useState(null)
   const game = useApi(signal => api.game(gameId, signal), [gameId])
   const reviews = useApi(signal => api.reviews(gameId, { page: reviewPage, limit: 10 }, signal), [gameId, reviewPage])
-  const mine = useApi(signal => (isAuthenticated ? api.myLog(gameId, signal) : Promise.resolve({ log: null })),
+  // The signed-in user's own log for this game; reloads when their library changes.
+  const ownLogRequest = useApi(signal => (isAuthenticated ? api.myLog(gameId, signal) : Promise.resolve({ log: null })),
     [gameId, isAuthenticated, library.version])
 
   if (game.error?.status === 404 || game.error?.status === 400) {
@@ -396,22 +426,25 @@ function GameDetails({ gameId, isAuthenticated, userId, developerGames, library,
 
   const details = game.data.game
   const canModerate = !developerGames?.loading && developerGames?.data?.games.some(item => item.id === gameId) === true
-  const refreshReviews = () => { game.reload(); reviews.reload(); mine.reload() }
+  // After any review change, reload the rating, the review list and the user's own log.
+  const refreshReviews = () => { game.reload(); reviews.reload(); ownLogRequest.reload() }
   const status = library.statuses[gameId]
-  const myLog = mine.data?.log
+  const myLog = ownLogRequest.data?.log
   const busy = Boolean(library.pending[gameId])
+  // Status buttons toggle: choosing the current status again removes it.
   async function setStatus(next) {
     try { await library.setStatus(gameId, status === next ? null : next) } catch (error) { onError(error.message) }
   }
   async function saveReview(review) {
     await api.saveLog(gameId, review)
-    game.reload(); reviews.reload(); mine.reload()
+    refreshReviews()
   }
+  // Deletes the user's whole log for this game (rating, review and status).
   async function deleteReview() {
     try {
       await api.deleteLog(myLog.id)
-      library.forget(gameId)
-      game.reload(); reviews.reload(); mine.reload()
+      library.clearLocalStatus(gameId)
+      refreshReviews()
     } catch (error) { onError(error.message) }
   }
 
@@ -510,6 +543,8 @@ function GameDetails({ gameId, isAuthenticated, userId, developerGames, library,
   )
 }
 
+// Rankings (/rankings): the top 50 by average rating (only games above the server's
+// minimum rating count) or by number of ratings.
 function RankingsPage({ wishlistProps }) {
   const [sort, setSort] = useState('rating')
   const ranking = useApi(signal => (sort === 'rating'
@@ -552,6 +587,7 @@ function RankingsPage({ wishlistProps }) {
   )
 }
 
+// Compact add/remove-from-wishlist toggle used on ranking rows.
 function GameCardWishlist({ game, isWishlisted, onToggleWishlist, busy }) {
   return <button type="button" disabled={busy} aria-pressed={isWishlisted} aria-label={`${isWishlisted ? 'Remove' : 'Add'} ${game.title} ${isWishlisted ? 'from' : 'to'} wishlist`}
     className={`mini-button ${isWishlisted ? 'active' : ''}`} onClick={() => onToggleWishlist(game.id)}>
@@ -559,6 +595,7 @@ function GameCardWishlist({ game, isWishlisted, onToggleWishlist, busy }) {
   </button>
 }
 
+// Tells a review's author that a developer removed it, and why. Renders nothing otherwise.
 function RemovedReviewNotice({ removed }) {
   if (!removed) return null
   return <p role="status" className="removed-note">
@@ -568,8 +605,9 @@ function RemovedReviewNotice({ removed }) {
 }
 
 // `userId` owns the logs; their Steam achievement progress shows beside each rating (#53).
+// A list of logs (game, stars, status, date, review text) for profile history.
 function HistoryList({ userId, logs, emptyText, showRemovalNotes = false }) {
-  const steam = useUserAchievements(userId, logs.map(log => log.game.id))
+  const achievementProgress = useUserAchievements(userId, logs.map(log => log.game.id))
   if (!logs.length) return <p className="subtle-text">{emptyText}</p>
   return <div className="review-list">
     {logs.map(log => (
@@ -580,7 +618,7 @@ function HistoryList({ userId, logs, emptyText, showRemovalNotes = false }) {
             <div>
               <Link to={`/games/${log.game.id}`}><strong>{log.game.title}</strong></Link>
               {log.rating && <p role="img" aria-label={`${log.rating} out of 5 stars`}>{stars(log.rating)}</p>}
-              <AchievementBadge progress={steam[log.game.id]} />
+              <AchievementBadge progress={achievementProgress[log.game.id]} />
             </div>
           </div>
           <span className="review-title">{[STATUS_LABELS[log.status], formatDate(log.updatedAt)].filter(Boolean).join(' · ')}</span>
@@ -592,11 +630,15 @@ function HistoryList({ userId, logs, emptyText, showRemovalNotes = false }) {
   </div>
 }
 
+// The signed-in user's own profile (/profile): bio, follow counts, list counts, rating
+// history, the developer dashboard (developers only) and the Steam connection.
 function ProfilePage({ user, library, developerGames }) {
   const profile = useApi(signal => api.myProfile(signal), [user.id])
+  // Use the freshly loaded profile once it belongs to this user; until then, the session's copy.
   const person = profile.data?.user.id === user.id ? profile.data.user : user
   const history = useApi(signal => api.myLogs({ limit: 50 }, signal), [library.version])
   const follows = useApi(signal => api.user(user.id, signal), [user.id])
+  // How many games have each status, e.g. { wishlist: 3, played: 10 }.
   const counts = Object.values(library.statuses).reduce((total, status) => ({ ...total, [status]: (total[status] ?? 0) + 1 }), {})
   return <section className="content-section">
     <div className="profile-header card-panel"><div><p className="eyebrow">Profile</p>
@@ -624,6 +666,7 @@ function ProfilePage({ user, library, developerGames }) {
   </section>
 }
 
+// Privacy choices: [API value, menu label]. Same three levels for activity and wishlist.
 const VISIBILITY_OPTIONS = [
   ['public', 'Public (anyone)'],
   ['followers', 'Followers (people who follow you)'],
@@ -660,30 +703,33 @@ function EditProfilePage({ user, onProfileSaved, onAccountDeleted }) {
     }
   }
 
+  // --- Privacy settings form ---
   const settings = useApi(signal => Promise.all([api.activityVisibility(signal), api.wishlistVisibility(signal)])
     .then(([activity, wishlist]) => ({ ...activity, ...wishlist })), [])
-  const [saved, setSaved] = useState(null)
+  const [savedSettings, setSavedSettings] = useState(null)
   const [draft, setDraft] = useState({})
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState(null)
-  const current = { ...settings.data, ...saved }
-  const value = field => draft[field] ?? current[field] ?? ''
-  function change(field) {
+  // What the server has now: the loaded settings, overridden by anything saved since.
+  const serverSettings = { ...settings.data, ...savedSettings }
+  // The value a menu shows: the unsaved choice if any, else the server's.
+  const shownSetting = field => draft[field] ?? serverSettings[field] ?? ''
+  function updateDraft(field) {
     return event => { setDraft(previous => ({ ...previous, [field]: event.target.value })); setMessage(null) }
   }
-  async function save(event) {
+  async function savePrivacy(event) {
     event.preventDefault()
     setSaving(true); setMessage(null)
     try {
-      const next = { ...current }
+      const next = { ...serverSettings }
       // Save only what changed, one setting at a time, so a failure keeps the others.
-      if (value('activityVisibility') !== current.activityVisibility) {
-        Object.assign(next, await api.setActivityVisibility(value('activityVisibility')))
-        setSaved({ ...next })
+      if (shownSetting('activityVisibility') !== serverSettings.activityVisibility) {
+        Object.assign(next, await api.setActivityVisibility(shownSetting('activityVisibility')))
+        setSavedSettings({ ...next })
       }
-      if (value('wishlistVisibility') !== current.wishlistVisibility) {
-        Object.assign(next, await api.setWishlistVisibility(value('wishlistVisibility')))
-        setSaved({ ...next })
+      if (shownSetting('wishlistVisibility') !== serverSettings.wishlistVisibility) {
+        Object.assign(next, await api.setWishlistVisibility(shownSetting('wishlistVisibility')))
+        setSavedSettings({ ...next })
       }
       setDraft({})
       setMessage({ role: 'status', text: 'Privacy settings saved.' })
@@ -709,14 +755,14 @@ function EditProfilePage({ user, onProfileSaved, onAccountDeleted }) {
       {profileMessage && <p role={profileMessage.role}>{profileMessage.text}</p>}
     </LoadState>
     <LoadState loading={settings.loading} error={settings.error} onRetry={settings.reload}>
-      <form className="stack-form" onSubmit={save}><fieldset disabled={saving}>
+      <form className="stack-form" onSubmit={savePrivacy}><fieldset disabled={saving}>
         <legend className="form-legend">Privacy</legend>
         <label>Activity visibility
-          <select value={value('activityVisibility')} onChange={change('activityVisibility')} aria-describedby="activity-help">{options}</select>
+          <select value={shownSetting('activityVisibility')} onChange={updateDraft('activityVisibility')} aria-describedby="activity-help">{options}</select>
         </label>
         <p id="activity-help" className="subtle-text field-help">Your ratings, reviews, and played games on your profile and in your followers&apos; feeds. Reviews always appear on game pages and count toward game ratings.</p>
         <label>Wishlist visibility
-          <select value={value('wishlistVisibility')} onChange={change('wishlistVisibility')}>{options}</select>
+          <select value={shownSetting('wishlistVisibility')} onChange={updateDraft('wishlistVisibility')}>{options}</select>
         </label>
         <button className="primary-button" type="submit">{saving ? 'Saving…' : 'Save changes'}</button>
       </fieldset></form>
@@ -727,6 +773,8 @@ function EditProfilePage({ user, onProfileSaved, onAccountDeleted }) {
   </section>
 }
 
+// The user's wishlist (/wishlist) or backlog (/backlog): one page shared by both, with
+// a remove button on each game.
 function LibraryPage({ status, title, subtitle, emptyText, library, onError }) {
   const list = useApi(signal => api.myLogs({ status, limit: 50 }, signal), [status, library.version])
   async function remove(gameId) {
@@ -766,6 +814,8 @@ function LibraryPage({ status, title, subtitle, emptyText, library, onError }) {
   )
 }
 
+// Another player's public profile (/users/:userId): bio, follow button, wishlist and
+// history. Sections the owner keeps private show why instead of an error (403s).
 function UserProfilePage({ isAuthenticated, viewerId }) {
   const { userId } = useParams()
   const profile = useApi(signal => api.user(userId, signal), [userId])
@@ -807,6 +857,7 @@ function UserProfilePage({ isAuthenticated, viewerId }) {
   </section>
 }
 
+// Shown for any unknown URL, and for /dev or /admin when the user lacks access.
 function NotFoundPage() {
   return (
     <section className="content-section">
@@ -819,16 +870,21 @@ function NotFoundPage() {
   )
 }
 
+// The root component: restores the session on load, owns sign-in/out, the library and
+// the developer's game list, and maps every URL to its page inside the shared Layout.
 function App() {
   const [userProfile, setUserProfile] = useState(null)
   const [checking, setChecking] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [attempt, setAttempt] = useState(0)
+  // Bumped by "Retry" to run the session check again.
+  const [sessionCheckAttempt, setSessionCheckAttempt] = useState(0)
   const loginInFlight = useRef(false)
   const isAuthenticated = Boolean(userProfile)
   const accountId = userProfile?.id
   const hasDeveloperRole = userProfile?.role === 'developer'
+  // Games this developer account is approved for; tagged with the account id so a
+  // response for a previous user is never shown after switching accounts.
   const developerGames = useApi(async signal => {
     if (!hasDeveloperRole || !accountId) return null
     const result = await api.devGames(signal)
@@ -845,6 +901,8 @@ function App() {
   const [notice, setNotice] = useState('')
   const [accountDeleted, setAccountDeleted] = useState(false)
   const navigate = useNavigate()
+  // Restore an existing session from its cookie on page load. A 401 or an unconfigured
+  // auth server just means "signed out"; anything else shows a retryable error.
   useEffect(() => {
     const controller = new AbortController()
     auth.me(controller.signal).then(user => {
@@ -856,7 +914,8 @@ function App() {
       }
     }).finally(() => { if (!controller.signal.aborted) setChecking(false) })
     return () => controller.abort()
-  }, [attempt])
+  }, [sessionCheckAttempt])
+  // Runs one sign-in request at a time (a double click can't start two) and stores the user.
   async function authenticate(request) {
     if (loginInFlight.current) return
     loginInFlight.current = true
@@ -902,7 +961,7 @@ function App() {
 
   return (
     <Layout isAuthenticated={isAuthenticated} isAdmin={userProfile?.admin === true} isDeveloper={isDeveloper} hasSteam={steamLinked} onLogout={logout} busy={busy}>
-      {error && <div className="card-panel" role="alert">{error} <button type="button" className="secondary-button" onClick={() => { setError(''); setChecking(true); setAttempt(value => value + 1) }}>Retry connection</button></div>}
+      {error && <div className="card-panel" role="alert">{error} <button type="button" className="secondary-button" onClick={() => { setError(''); setChecking(true); setSessionCheckAttempt(value => value + 1) }}>Retry connection</button></div>}
       {notice && (
         <div className="card-panel notice">
           <p role="status">{notice}</p>
