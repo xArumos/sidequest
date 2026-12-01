@@ -1,13 +1,18 @@
+// Authentication routes under /api/auth (PBI-01, 02, 04): password registration and
+// login, Google sign-in, the current user, first-sign-in account type, and logout.
+// Sessions are stored in MongoDB; the browser only holds an HttpOnly session cookie.
 const { Router } = require('express');
 const session = require('express-session');
 const { hashPassword, verifyPassword, validPassword } = require('./password');
 const { createRateLimiter } = require('./security');
-const { HttpError } = require('./http');
+const { HttpError, DUPLICATE_KEY } = require('./http');
 const { accountTypeParam, roleOf } = require('./roles');
 const { COOKIE_NAME, sessionCookieOptions } = require('./session');
 
+// Sessions last 7 days from sign-in.
 const SESSION_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 
+// The signed-in user's own account as sent to the browser. Never used for other users.
 function publicUser(user) {
   return {
     id: String(user._id),
@@ -27,6 +32,7 @@ function publicUser(user) {
   };
 }
 
+// Middleware for routes that need a signed-in user: 401 when the session has no user.
 function requireAuth(req, res, next) {
   if (!req.session?.userId) {
     return res.status(401).json({ error: { code: 'UNAUTHENTICATED', message: 'Please sign in.' } });
@@ -34,10 +40,15 @@ function requireAuth(req, res, next) {
   return next();
 }
 
+// Builds the /api/auth router. `users` is the User model, `store` the MongoDB session
+// store, and `verifyGoogleToken` is absent when Google sign-in isn't configured.
 function createAuthRouter({ frontendOrigin, sessionSecret, secureCookies, store, users, verifyGoogleToken }) {
   const router = Router();
   const cookieOptions = sessionCookieOptions({ secureCookies });
 
+  // --- Middleware shared by every auth route ---
+
+  // Auth responses carry personal data and session changes, so browsers must not cache them.
   router.use((_req, res, next) => {
     res.set('Cache-Control', 'no-store');
     next();
@@ -59,19 +70,27 @@ function createAuthRouter({ frontendOrigin, sessionSecret, secureCookies, store,
     cookie: { ...cookieOptions, maxAge: SESSION_MAX_AGE },
   }));
 
-  // One independent per-IP counter for each sign-in endpoint.
-  const attempts = () => createRateLimiter({
+  // One independent per-IP counter for each sign-in endpoint: 30 attempts per 15 minutes
+  // slows password guessing without getting in the way of a real user.
+  const authRateLimiter = () => createRateLimiter({
     windowMs: 15 * 60 * 1000,
     limit: 30,
     message: 'Too many authentication attempts. Try again later.',
   });
+
+  // Starts a session for `user` and responds with their account. The session ID is
+  // regenerated first so an ID planted before login can't be reused (session fixation).
   async function signIn(req, res, user, status = 200) {
     await new Promise((resolve, reject) => req.session.regenerate(error => error ? reject(error) : resolve()));
     req.session.userId = String(user._id);
     await new Promise((resolve, reject) => req.session.save(error => error ? reject(error) : resolve()));
     return res.status(status).json({ user: publicUser(user) });
   }
-  router.post('/register', attempts(), async (req, res) => {
+  // --- Routes ---
+
+  // POST /api/auth/register: create a password account and sign it in (201).
+  // Usernames are 3-30 lowercase letters, digits or underscores; 409 if taken.
+  router.post('/register', authRateLimiter(), async (req, res) => {
     const { username, email, password } = req.body || {};
     const normalizedUsername = typeof username === 'string' ? username.trim().toLowerCase() : '';
     const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
@@ -86,7 +105,7 @@ function createAuthRouter({ frontendOrigin, sessionSecret, secureCookies, store,
       user = await users.create({ username: normalizedUsername, email: normalizedEmail,
         displayName: normalizedUsername, passwordHash: await hashPassword(password), role });
     } catch (error) {
-      if (error.code === 11000) {
+      if (error.code === DUPLICATE_KEY) {
         return res.status(409).json({ error: { code: 'ACCOUNT_EXISTS', message: 'That username or email is already registered.' } });
       }
       throw error;
@@ -94,7 +113,10 @@ function createAuthRouter({ frontendOrigin, sessionSecret, secureCookies, store,
     return signIn(req, res, user, 201);
   });
 
-  router.post('/login', attempts(), async (req, res) => {
+  // POST /api/auth/login: sign in with a username or email plus password. Unknown
+  // accounts and wrong passwords get the same 401, so the response doesn't reveal
+  // which usernames exist (verifyPassword also runs when no user is found).
+  router.post('/login', authRateLimiter(), async (req, res) => {
     const { identifier, password } = req.body || {};
     if (!req.is('application/json') || typeof identifier !== 'string' || !identifier.trim() ||
         identifier.length > 254 || typeof password !== 'string' || !password || [...password].length > 128) {
@@ -112,7 +134,9 @@ function createAuthRouter({ frontendOrigin, sessionSecret, secureCookies, store,
     return signIn(req, res, user);
   });
 
-  router.post('/google', attempts(), async (req, res) => {
+  // POST /api/auth/google: verify a Google ID token, then find or create the account
+  // and sign it in. 503 when Google sign-in isn't configured on this server.
+  router.post('/google', authRateLimiter(), async (req, res) => {
     if (!verifyGoogleToken) {
       return res.status(503).json({ error: { code: 'GOOGLE_NOT_CONFIGURED', message: 'Google sign-in is not configured.' } });
     }
@@ -145,6 +169,8 @@ function createAuthRouter({ frontendOrigin, sessionSecret, secureCookies, store,
     return signIn(req, res, user);
   });
 
+  // GET /api/auth/me: the signed-in user, used by the frontend to restore a session on
+  // page load. A session whose account was deleted is ended and gets 401.
   router.get('/me', requireAuth, async (req, res) => {
     const user = await users.findById(req.session.userId);
     if (!user) {
@@ -169,6 +195,7 @@ function createAuthRouter({ frontendOrigin, sessionSecret, secureCookies, store,
     return res.json({ user: publicUser(user) });
   });
 
+  // POST /api/auth/logout: end the session and clear the cookie (204).
   router.post('/logout', async (req, res) => {
     await new Promise((resolve, reject) => req.session.destroy(error => error ? reject(error) : resolve()));
     res.clearCookie(COOKIE_NAME, cookieOptions);

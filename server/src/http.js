@@ -36,4 +36,8 @@ function objectIdParam(value, label = 'id') {
   return value;
 }
 
-module.exports = { HttpError, textParam, intParam, objectIdParam };
+// MongoDB's error code for a unique-index violation (E11000). Routes catch it to turn
+// a lost race on "one per user" records into a clean 409 or a retry.
+const DUPLICATE_KEY = 11000;
+
+module.exports = { HttpError, textParam, intParam, objectIdParam, DUPLICATE_KEY };

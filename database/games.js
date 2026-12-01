@@ -1,3 +1,5 @@
+// Catalog queries shared by the API and its scripts: search, filter, sort, rankings,
+// and the Steam app ID lookups used to match Steam libraries to our games.
 const mongoose = require('mongoose');
 const Game = require('./models/Game');
 
@@ -11,6 +13,8 @@ const SORTS = {
   newest: { releaseDate: -1, title: 1, _id: 1 },
 };
 
+// One page of the catalog matching an optional title search, genre and platform,
+// in the chosen SORTS order. Returns { games, total, page, pages }.
 async function findGames({ search = '', genre = '', platform = '', sort = 'title', page = 1, limit = 20 } = {}) {
   if ([search, genre, platform, sort].some(value => typeof value !== 'string')) {
     throw new TypeError('Game filters must be text.');
@@ -53,15 +57,18 @@ async function topGames({ minCount = 3, limit = 10 } = {}) {
     .lean();
 }
 
+// One game by id, or null for a missing game or a malformed id.
 async function getGameById(id) {
   if (!mongoose.isObjectIdOrHexString(id)) return null;
   return Game.findById(id).lean();
 }
 
+// How many games came from IGDB (they have an igdbId; seeded test games may not).
 function countImportedGames() {
   return Game.countDocuments({ igdbId: { $gt: 0 } });
 }
 
+// Every distinct genre and platform in the catalog, alphabetized, for filter menus.
 async function getGameFilters() {
   const [genres, platforms] = await Promise.all([
     Game.distinct('genres'), Game.distinct('platforms'),
@@ -71,6 +78,7 @@ async function getGameFilters() {
 
 const STEAM_APP_ID = /^[1-9]\d*$/;
 
+// A Steam app ID as a canonical string ("620"), or null if it isn't a positive integer.
 function normalizeSteamAppId(value) {
   if (typeof value === 'number') return Number.isSafeInteger(value) && value > 0 ? String(value) : null;
   if (typeof value !== 'string') return null;

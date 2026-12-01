@@ -1,3 +1,5 @@
+// The activity feed under /api/feed (#91): what the players you follow have recently
+// rated, reviewed or played, filtered by each player's privacy settings.
 const { Router } = require('express');
 const Follow = require('sidequest-database/models/Follow');
 const Review = require('sidequest-database/models/Review');
@@ -22,6 +24,7 @@ async function visibleFollowees(userId) {
   };
 }
 
+// One feed item: the log, its game and the player who wrote it.
 function feedEntry(log) {
   return {
     // A review a developer removed shows only its playing/played status, as on profiles.
@@ -33,10 +36,11 @@ function feedEntry(log) {
   };
 }
 
+// Builds the router mounted at /api/feed.
 function createFeedRouter({ requireAuth }) {
   const router = Router();
 
-  // Recent ratings, reviews, and playing/played updates from followed users (#91),
+  // GET /api/feed?page=&limit=: recent ratings, reviews, and playing/played updates from followed users (#91),
   // most recently updated first.
   router.get('/', requireAuth, async (req, res) => {
     const { page, limit } = pageParams(req.query);

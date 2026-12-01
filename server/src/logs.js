@@ -1,10 +1,16 @@
+// Ratings, reviews and play status (PBI-05 to 10, 17-21).
+// A "log" is one user's record for one game: a 1-5 star rating, review text and a
+// status (playing, played, backlog or wishlist), any of which may be empty. Logs are
+// stored in the Review collection, one per user and game (a unique index enforces it).
+// Every write that changes a rating recalculates the game's stored average.
 const { Router } = require('express');
 const Game = require('sidequest-database/models/Game');
 const Review = require('sidequest-database/models/Review');
 const { recalculateGameRating } = require('sidequest-database/ratings');
-const { HttpError, intParam, objectIdParam } = require('./http');
+const { HttpError, intParam, objectIdParam, DUPLICATE_KEY } = require('./http');
 
-const FIELDS = ['rating', 'text', 'status'];
+// The only fields a client may send when creating or editing a log.
+const LOG_FIELDS = ['rating', 'text', 'status'];
 
 // The signed-in user's own record: rating, review text, and play status.
 function ownLog(log) {
@@ -37,6 +43,7 @@ function publicReview(log) {
   };
 }
 
+// A 400 for a malformed log body, with a message saying which rule it broke.
 const invalid = message => new HttpError(400, 'INVALID_LOG', message);
 
 // Turn a request body into a Mongo update. A missing key leaves the field alone;
@@ -47,7 +54,7 @@ function parseLogBody(req) {
     throw invalid('Send a JSON object with rating, text, or status.');
   }
   const keys = Object.keys(body);
-  const unknown = keys.filter(key => !FIELDS.includes(key));
+  const unknown = keys.filter(key => !LOG_FIELDS.includes(key));
   if (unknown.length) throw invalid(`Unknown field: ${unknown.join(', ')}.`);
   if (!keys.length) throw invalid('Send at least one of rating, text, or status.');
 
@@ -76,6 +83,7 @@ function parseLogBody(req) {
 const reviewRemoved = () => new HttpError(409, 'REVIEW_REMOVED',
   'A developer removed this review, so its rating and text can no longer be changed. You can delete it instead.');
 
+// True when a log has no rating, no text and no status, so there's nothing left to keep.
 const isEmpty = log => log.rating == null && !log.text && !log.status;
 
 // Delete a record that no longer holds anything. The filter re-checks emptiness so
@@ -88,11 +96,14 @@ async function deleteIfEmpty(log) {
   return true;
 }
 
+// Builds the router mounted at /api. Writes need a session; ownership is checked
+// against the session user, never against anything the client sends.
 function createLogsRouter({ requireAuth }) {
   const router = Router();
 
-  // Create or update the caller's record for a game (PBI-05 to PBI-07; also adds
-  // and removes wishlist/backlog via status, PBI-17/18/20/21).
+  // POST /api/games/:id/log: create or update the caller's record for a game (PBI-05
+  // to PBI-07; also adds and removes wishlist/backlog via status, PBI-17/18/20/21).
+  // 201 when created, 200 when updated, and { log: null } if the update emptied it.
   router.post('/games/:id/log', requireAuth, async (req, res) => {
     const gameId = objectIdParam(req.params.id, 'game id');
     const { update, ratingChanged, contentChanged } = parseLogBody(req);
@@ -109,7 +120,7 @@ function createLogsRouter({ requireAuth }) {
         break;
       } catch (error) {
         // Two first-time saves for the same game raced on the unique index; the retry updates.
-        if (error.code !== 11000 || attempt > 0) throw error;
+        if (error.code !== DUPLICATE_KEY || attempt > 0) throw error;
       }
     }
     const log = result.value;
@@ -120,6 +131,7 @@ function createLogsRouter({ requireAuth }) {
     return res.status(created ? 201 : 200).json({ log: ownLog(log) });
   });
 
+  // GET /api/games/:id/log: the caller's own record for this game, or null.
   router.get('/games/:id/log', requireAuth, async (req, res) => {
     const gameId = objectIdParam(req.params.id, 'game id');
     const log = await Review.findOne({ user: req.session.userId, game: gameId }).lean();
@@ -146,6 +158,8 @@ function createLogsRouter({ requireAuth }) {
     res.json({ reviews: reviews.map(publicReview), total, page, pages: Math.ceil(total / limit) });
   });
 
+  // Loads the log named in the URL and enforces ownership: 404 if it doesn't exist,
+  // 403 if it belongs to someone else.
   async function findOwnLog(req) {
     const log = await Review.findById(objectIdParam(req.params.id, 'log id'));
     if (!log) throw new HttpError(404, 'LOG_NOT_FOUND', 'Log not found.');
@@ -155,7 +169,7 @@ function createLogsRouter({ requireAuth }) {
     return log;
   }
 
-  // Edit or delete one's own record (PBI-08).
+  // PATCH /api/logs/:id: edit one's own record (PBI-08). Same body rules as POST.
   router.patch('/logs/:id', requireAuth, async (req, res) => {
     const log = await findOwnLog(req);
     const { update, ratingChanged, contentChanged } = parseLogBody(req);
@@ -169,6 +183,7 @@ function createLogsRouter({ requireAuth }) {
     res.json({ log: deleted ? null : ownLog(updated) });
   });
 
+  // DELETE /api/logs/:id: delete one's own record and update the game's rating (204).
   router.delete('/logs/:id', requireAuth, async (req, res) => {
     const log = await findOwnLog(req);
     await log.deleteOne();

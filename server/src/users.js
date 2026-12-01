@@ -1,10 +1,13 @@
+// User routes: your own profile, lists and privacy settings under /api/me, and other
+// players' public profiles, follows, history and wishlists under /api/users/:id.
+// Every read of someone else's activity goes through ./visibility (PBI-28, 29, 31).
 const { Router } = require('express');
 const Follow = require('sidequest-database/models/Follow');
 const Review = require('sidequest-database/models/Review');
 const User = require('sidequest-database/models/User');
 const { gameSummary } = require('./games');
 const { ownLog } = require('./logs');
-const { HttpError, textParam, intParam, objectIdParam } = require('./http');
+const { HttpError, textParam, intParam, objectIdParam, DUPLICATE_KEY } = require('./http');
 const {
   activityVisibilityOf, wishlistVisibilityOf, canViewActivity, assertCanViewActivity,
 } = require('./visibility');
@@ -24,6 +27,7 @@ const HISTORY_FILTER = {
 // Only the author still sees a removed review's rating and text.
 const hideRemoved = log => (log.removed ? { ...log, rating: null, text: '', removed: null } : log);
 
+// Reads ?page= and ?limit= for list routes: page 1 and 20 per page by default, at most 50.
 function pageParams(query) {
   return {
     page: intParam(query, 'page', { fallback: 1, min: 1, max: 100000 }),
@@ -62,8 +66,11 @@ function userSummary(user) {
     avatarUrl: user.avatarUrl ?? '',
   };
 }
+// The User fields userSummary needs, for .populate() and .select().
 const SUMMARY_FIELDS = 'displayName username avatarUrl';
 
+// A profile page's header: the summary plus bio and the owner's privacy settings, so
+// the page can explain why a section is hidden.
 function publicProfile(user) {
   return {
     ...userSummary(user),
@@ -106,20 +113,27 @@ const VISIBILITY_SETTINGS = [
   ['activity-visibility', 'activityVisibility', activityVisibilityOf],
 ];
 
+// Builds the router mounted at /api. `requireAuth` guards every /me route and follows.
 function createUsersRouter({ requireAuth }) {
   const router = Router();
 
+  // --- The signed-in user's own account (/me) ---
+
+  // Profile responses are personal, so browsers must not cache them.
   router.use('/me/profile', (_req, res, next) => {
     res.set('Cache-Control', 'no-store');
     next();
   });
 
+  // GET /api/me/profile: your own profile, for the edit form.
   router.get('/me/profile', requireAuth, async (req, res) => {
     const user = await User.findById(req.session.userId).lean();
     if (!user) throw new HttpError(401, 'UNAUTHENTICATED', 'Please sign in.');
     res.json({ user: publicProfile(user) });
   });
 
+  // PATCH /api/me/profile: change your display name (1-80 characters) and/or bio (at
+  // most 300). Any other field is rejected rather than silently ignored.
   router.patch('/me/profile', requireAuth, async (req, res) => {
     const body = req.body;
     if (!req.is('application/json') || !body || typeof body !== 'object' || Array.isArray(body) ||
@@ -158,6 +172,8 @@ function createUsersRouter({ requireAuth }) {
     res.json(await listUserLogs(req.session.userId, { filter: status ? { status } : {}, ...pageParams(req.query) }));
   });
 
+  // GET and PATCH /api/me/wishlist-visibility and /api/me/activity-visibility:
+  // read or set "public", "followers" or "private".
   for (const [path, field, valueOf] of VISIBILITY_SETTINGS) {
     router.get(`/me/${path}`, requireAuth, async (req, res) => {
       const user = await User.findById(req.session.userId, field).lean();
@@ -178,7 +194,10 @@ function createUsersRouter({ requireAuth }) {
     });
   }
 
-  // Follow counts are public; isFollowing is false for signed-out viewers and on one's own profile.
+  // --- Other players (/users/:id) ---
+
+  // GET /api/users/:id: a public profile with follow counts. Follow counts are public;
+  // isFollowing is false for signed-out viewers and on one's own profile.
   router.get('/users/:id', async (req, res) => {
     const user = await findUser(req.params.id);
     const viewerId = req.session?.userId;
@@ -202,6 +221,7 @@ function createUsersRouter({ requireAuth }) {
     isFollowing, followerCount: await Follow.countDocuments({ followee: user._id }),
   });
 
+  // POST /api/users/:id/follow: follow a player (201, or 200 if already following).
   router.post('/users/:id/follow', requireAuth, async (req, res) => {
     const user = await followTarget(req);
     let created = true;
@@ -209,19 +229,21 @@ function createUsersRouter({ requireAuth }) {
       await Follow.create({ follower: req.session.userId, followee: user._id });
     } catch (error) {
       // Already following (or a concurrent request just followed): nothing to do.
-      if (error.code !== 11000) throw error;
+      if (error.code !== DUPLICATE_KEY) throw error;
       created = false;
     }
     res.status(created ? 201 : 200).json(await followState(user, true));
   });
 
+  // DELETE /api/users/:id/follow: unfollow (200 whether or not you were following).
   router.delete('/users/:id/follow', requireAuth, async (req, res) => {
     const user = await followTarget(req);
     await Follow.deleteOne({ follower: req.session.userId, followee: user._id });
     res.json(await followState(user, false));
   });
 
-  // Who follows a user and whom they follow, newest first. Lists are public.
+  // GET /api/users/:id/followers and /following: who follows a user and whom they
+  // follow, newest first. Lists are public.
   router.get('/users/:id/followers', async (req, res) => {
     const user = await findUser(req.params.id);
     res.json(await listFollows({ followee: user._id }, 'follower', pageParams(req.query)));

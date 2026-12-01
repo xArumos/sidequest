@@ -1,9 +1,12 @@
+// Steam account linking under /api/steam (PBI-23): connect with Steam OpenID 2.0, see
+// the linked account, and disconnect. Library sync and achievements live in
+// steamLibrary.js; this file never needs a Steam Web API key except for the persona name.
 const { createHash, randomBytes } = require('node:crypto');
 const { Router } = require('express');
 const User = require('sidequest-database/models/User');
 const SteamLibrary = require('sidequest-database/models/SteamLibrary');
 const SteamAchievements = require('sidequest-database/models/SteamAchievements');
-const { HttpError } = require('./http');
+const { HttpError, DUPLICATE_KEY } = require('./http');
 const { isSteamEnabled } = require('./steamConfig');
 
 const endpoint = 'https://steamcommunity.com/openid/login';
@@ -44,10 +47,14 @@ function createPersonaLookup({ steamApi, ttlMs = PERSONA_TTL_MS, now = Date.now,
   };
 }
 
+// Binds a link attempt to both its random state and the browser's session, so a
+// callback URL can't be replayed from another browser. Only this hash is stored.
 function linkHash(state, sessionId) {
   return createHash('sha256').update(state).update(sessionId).digest('hex');
 }
 
+// The Steam sign-in page URL. `identifier_select` lets the user pick their account;
+// Steam sends them back to `returnTo` with a signed assertion.
 function signInUrl(frontendOrigin, returnTo) {
   const identifier = namespace + '/identifier_select';
   const url = new URL(endpoint);
@@ -121,6 +128,7 @@ function createSteamRouter({
     next();
   });
 
+  // GET /api/steam: the caller's linked Steam ID and persona name, or { steamId: null }.
   router.get('/', requireAuth, async (req, res) => {
     const user = await User.findById(req.session.userId).select('+steamId').lean();
     if (!user) throw new HttpError(401, 'UNAUTHENTICATED', 'Please sign in.');
@@ -128,6 +136,7 @@ function createSteamRouter({
     return res.json({ steamId: user.steamId, ...await persona(user.steamId) });
   });
 
+  // POST /api/steam/connect: start linking and redirect to Steam's sign-in page.
   // A native form POST, so a signed-out browser is sent to sign-in rather than
   // shown a JSON 401 (#110). It writes nothing without a session. The app-wide
   // Origin check (requireSameOrigin) runs before this router.
@@ -144,6 +153,9 @@ function createSteamRouter({
     return res.redirect(303, signInUrl(frontendOrigin, returnTo(state)));
   });
 
+  // GET /api/steam/callback: where Steam returns the user. Verifies the assertion with
+  // Steam, saves the Steam ID, and redirects to the profile with ?steam=linked, expired,
+  // in-use (another account has it) or an error result.
   router.get('/callback', async (req, res) => {
     if (!req.session?.userId) return res.redirect(303, frontendOrigin + '/login');
     const finish = result => res.redirect(303, `${frontendOrigin}/profile?steam=${result}`);
@@ -172,7 +184,7 @@ function createSteamRouter({
       });
       return finish(result.matchedCount ? 'linked' : 'expired');
     } catch (error) {
-      if (error.code === 11000 && error.keyPattern?.steamId) return finish('in-use');
+      if (error.code === DUPLICATE_KEY && error.keyPattern?.steamId) return finish('in-use');
       throw error;
     }
   });
