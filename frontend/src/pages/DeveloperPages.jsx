@@ -1,3 +1,6 @@
+// Developer and admin pages (PBI-32, 33): requesting developer access on a game page,
+// the developer dashboard and review moderation (/dev), and the admin queue (/admin).
+// The server checks every permission; these components only show what it allows.
 import { useEffect, useId, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import ConfirmationDialog from '../components/ConfirmationDialog'
@@ -8,7 +11,9 @@ import { api } from '../services/api'
 import { useApi } from '../services/useApi'
 import { formatDate, stars } from '../utils/games'
 
+// Longest justification or removal reason the server accepts, in characters.
 const MAX_TEXT = 500
+// [API value, label] pairs for the review sort, request status and rating menus.
 const REVIEW_SORTS = [['newest', 'Newest first'], ['oldest', 'Oldest first'], ['highest', 'Highest rated'], ['lowest', 'Lowest rated']]
 const REQUEST_STATUSES = [['pending', 'Pending'], ['approved', 'Approved'], ['rejected', 'Rejected'], ['all', 'All']]
 const RATINGS = [1, 2, 3, 4, 5]
@@ -32,6 +37,7 @@ function useReturnFocus() {
   return [ref, () => { pending.current = true }]
 }
 
+// The reviewer's name, linked to their profile, or "Former player" if the account was deleted.
 function Reviewer({ user }) {
   return user ? <Link to={`/users/${user.id}`}><strong>{user.displayName}</strong></Link> : <strong>Former player</strong>
 }
@@ -109,6 +115,7 @@ export function DeveloperAccess({ gameId, title, onClaim }) {
   </div>
 }
 
+// Reasons a developer can pick when removing a review (see the Community Guidelines).
 const REMOVAL_REASONS = [
   'Harassment or abusive language',
   'Hate speech',
@@ -117,6 +124,8 @@ const REMOVAL_REASONS = [
   'Other terms-of-service violation',
 ]
 
+// "Remove review" button for a developer, with a confirmation dialog that asks for a
+// reason. Calls onRemoved after the server confirms, so the list can refresh.
 export function DeveloperModeration({ review, onRemoved }) {
   const [removing, setRemoving] = useState(false)
   const [reason, setReason] = useState('')
@@ -179,6 +188,7 @@ export function DeveloperModeration({ review, onRemoved }) {
     aria-label={`Remove review by ${author}`} onClick={() => setRemoving(true)}>Remove Review</button>
 }
 
+// One review in the developer's list: reviewer, stars, game, date, text, and the remove button.
 function DeveloperReview({ review, canModerate, onRemoved }) {
   return <article className="review-item">
     <div className="review-header">
@@ -193,6 +203,8 @@ function DeveloperReview({ review, canModerate, onRemoved }) {
   </article>
 }
 
+// Profile panel for developer accounts: the games they're approved for, with links to
+// each game and to its moderation view.
 export function DeveloperDashboard({ games }) {
   return <section className="card-panel" aria-labelledby="developer-dashboard">
     <h2 id="developer-dashboard">Developer Dashboard</h2>
@@ -213,14 +225,15 @@ export function DeveloperDashboard({ games }) {
 // Filter defaults. Only values that differ from these are written to the URL.
 const NO_FILTERS = { gameId: '', sort: 'newest', minRating: '', maxRating: '', from: '', to: '', hasText: '' }
 const FILTER_KEYS = Object.keys(NO_FILTERS)
-const DATE = /^\d{4}-\d{2}-\d{2}$/
+// The YYYY-MM-DD format a date input produces.
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 
 // Reads the filters and page from the query string. Values the controls cannot show
 // fall back to the defaults, so a hand-edited or stale link still works (#75).
 function readFilters(params) {
   const get = name => params.get(name) ?? ''
   const rating = name => (RATINGS.includes(Number(get(name))) ? get(name) : '')
-  const date = name => (DATE.test(get(name)) ? get(name) : '')
+  const date = name => (ISO_DATE.test(get(name)) ? get(name) : '')
   const page = Number(get('page'))
   return {
     filters: {
@@ -236,6 +249,8 @@ function readFilters(params) {
   }
 }
 
+// The reverse of readFilters: the query string for these filters and page, leaving
+// out defaults so URLs stay short.
 function writeFilters(filters, page) {
   const params = new URLSearchParams()
   for (const name of FILTER_KEYS) if (filters[name] && filters[name] !== NO_FILTERS[name]) params.set(name, filters[name])

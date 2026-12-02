@@ -2,7 +2,9 @@ import { useState } from 'react'
 import RatingInput from './RatingInput'
 import { validateReview } from '../utils/reviews'
 
-// Enable only when a real persistence callback and supported API contract exist.
+// The rating and review form on a game page. `onSubmit` saves the review and should
+// throw on failure, so the draft is kept and the error shown. The form stays disabled
+// unless `available` is true and an `onSubmit` is given; the game page passes both.
 export default function ReviewForm({ onSubmit, available = false }) {
   const [rating, setRating] = useState(0)
   const [text, setText] = useState('')

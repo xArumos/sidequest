@@ -1,3 +1,5 @@
+// The page frame around every route: header with the navigation menu (links depend on
+// whether the user is signed in, an admin, a developer or Steam-linked), then the page.
 import { useRef, useState } from 'react'
 import { NavLink, Link, useLocation } from 'react-router-dom'
 

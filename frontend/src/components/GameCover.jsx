@@ -1,3 +1,4 @@
+// A game's cover image, or a labelled placeholder when there is no URL or it fails to load.
 import { useState } from 'react'
 
 export default function GameCover({ src, title, className = 'game-cover', loading = 'lazy' }) {

@@ -1,3 +1,6 @@
+// A modal "are you sure?" dialog built on the native <dialog> element, so focus is
+// trapped and Escape works. Escape cancels unless an action is in progress.
+// `initialFocus` is a ref to the element to focus first, usually the safe choice.
 import { useEffect, useId, useRef } from 'react'
 
 export default function ConfirmationDialog({ title, onCancel, busy, initialFocus, children }) {

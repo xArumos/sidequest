@@ -1,3 +1,5 @@
+// Regular user / Game Developer choice, used at registration and on a new Google
+// account's first sign-in. Choosing developer requires ticking the certification box.
 export const DEVELOPER_DISCLAIMER = 'Developer status is self-declared and is not independently verified by SideQuest.'
 
 export default function AccountTypeFields({ developer, onChange }) {
