@@ -1,3 +1,4 @@
+// Admin routes under /api/admin: review and decide developer access requests.
 const { Router } = require('express');
 const GameDeveloper = require('sidequest-database/models/GameDeveloper');
 const User = require('sidequest-database/models/User');
@@ -14,7 +15,8 @@ async function requireAdmin(req, _res, next) {
   return next();
 }
 
-function adminRequest(request) {
+// A developer request as shown in the admin queue, with who asked and for which game.
+function adminRequestView(request) {
   const { user, game } = request;
   return {
     id: String(request._id),
@@ -30,7 +32,8 @@ function adminRequest(request) {
   };
 }
 
-const populated = query => query
+// Runs a GameDeveloper query with the requester's summary and the game title attached.
+const withUserAndGame = query => query
   .populate('user', 'displayName username avatarUrl')
   .populate('game', 'title')
   .lean();
@@ -40,7 +43,8 @@ function createAdminRouter({ requireAuth }) {
   const router = Router();
   router.use(requireAuth, requireAdmin);
 
-  // Requests with the given status (pending by default, or "all"), oldest first.
+  // GET /api/admin/developer-requests?status=: requests with the given status (pending
+  // by default, or "all"), oldest first so the longest-waiting request is on top.
   router.get('/developer-requests', async (req, res) => {
     const status = textParam(req.query, 'status') || 'pending';
     if (status !== 'all' && !GameDeveloper.STATUSES.includes(status)) {
@@ -49,12 +53,13 @@ function createAdminRouter({ requireAuth }) {
     const { page, limit } = pageParams(req.query);
     const filter = status === 'all' ? {} : { status };
     const [requests, total] = await Promise.all([
-      populated(GameDeveloper.find(filter).sort({ requestedAt: 1, _id: 1 }).skip((page - 1) * limit).limit(limit)),
+      withUserAndGame(GameDeveloper.find(filter).sort({ requestedAt: 1, _id: 1 }).skip((page - 1) * limit).limit(limit)),
       GameDeveloper.countDocuments(filter),
     ]);
-    res.json({ requests: requests.map(adminRequest), total, page, pages: Math.ceil(total / limit) });
+    res.json({ requests: requests.map(adminRequestView), total, page, pages: Math.ceil(total / limit) });
   });
 
+  // POST /api/admin/developer-requests/:id/approve and /reject: decide a request.
   // A decision can be changed later, e.g. to revoke an approval.
   for (const [action, status] of [['approve', 'approved'], ['reject', 'rejected']]) {
     router.post(`/developer-requests/:id/${action}`, async (req, res) => {
@@ -62,7 +67,7 @@ function createAdminRouter({ requireAuth }) {
       if (!await decideDeveloperRequest(id, status, req.session.userId)) {
         throw new HttpError(404, 'DEVELOPER_REQUEST_NOT_FOUND', 'Developer request not found.');
       }
-      res.json({ request: adminRequest(await populated(GameDeveloper.findById(id))) });
+      res.json({ request: adminRequestView(await withUserAndGame(GameDeveloper.findById(id))) });
     });
   }
 

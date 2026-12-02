@@ -1,3 +1,7 @@
+// Game developer features (PBI-32, 33): a developer account asks to be recognized as a
+// game's developer, an admin approves it (see admin.js), and then the developer can
+// read, filter and remove reviews of that game. Access needs both the account-level
+// `developer` role and an approved request for the specific game.
 const { Router } = require('express');
 const Game = require('sidequest-database/models/Game');
 const GameDeveloper = require('sidequest-database/models/GameDeveloper');
@@ -7,9 +11,11 @@ const { recalculateGameRating } = require('sidequest-database/ratings');
 const { findDeveloperReviews, REVIEW_SORTS } = require('sidequest-database/reviews');
 const { gameSummary } = require('./games');
 const { publicReview } = require('./logs');
-const { HttpError, textParam, intParam, objectIdParam } = require('./http');
+const { HttpError, textParam, intParam, objectIdParam, DUPLICATE_KEY } = require('./http');
 
+// Longest request justification or removal reason, in characters.
 const MAX_TEXT = 500;
+// 403 for anyone who isn't an approved developer of the game involved.
 const notDeveloper = () => new HttpError(403, 'NOT_DEVELOPER', 'Only approved developers of this game can do that.');
 
 // Allows only signed-in accounts whose persistent role is `developer` (#117). The role
@@ -26,10 +32,12 @@ async function requireDeveloperRole(req, _res, next) {
   return next();
 }
 
+// True when the user has an approved developer request for this game.
 async function isApprovedDeveloper(userId, gameId) {
   return Boolean(await GameDeveloper.exists({ user: userId, game: gameId, status: 'approved' }));
 }
 
+// IDs of every game the user is an approved developer of.
 async function approvedGameIds(userId) {
   return GameDeveloper.find({ user: userId, status: 'approved' }).distinct('game');
 }
@@ -68,14 +76,16 @@ async function decideDeveloperRequest(requestId, status, decidedBy = null) {
 }
 
 // Strict date input: YYYY-MM-DD, or an ISO 8601 date and time with a time zone.
-const DATE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2}))?$/;
-const DAY = 24 * 60 * 60 * 1000;
+const DATE_INPUT = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2}))?$/;
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
+// Reads the ?from= or ?to= date filter as a Date, or undefined when it's absent.
+// With endOfDay, returns the first instant after the range so the query can use $lt.
 function dateParam(query, name, { endOfDay = false } = {}) {
   const value = query[name];
   if (value === undefined) return undefined;
   const message = `${name} must be a date like 2026-01-31 or an ISO 8601 date and time.`;
-  if (typeof value !== 'string' || !DATE.test(value)) throw new HttpError(400, 'INVALID_QUERY', message);
+  if (typeof value !== 'string' || !DATE_INPUT.test(value)) throw new HttpError(400, 'INVALID_QUERY', message);
   const day = value.slice(0, 10);
   // new Date() rolls 2026-02-30 over to March; reject days that don't exist.
   const date = new Date(value);
@@ -85,9 +95,10 @@ function dateParam(query, name, { endOfDay = false } = {}) {
   // `to` is inclusive for the caller but exclusive for the query: a bare date covers
   // that whole UTC day, and a date and time covers that exact millisecond.
   if (!endOfDay) return date;
-  return new Date(date.getTime() + (value.length === 10 ? DAY : 1));
+  return new Date(date.getTime() + (value.length === 10 ? ONE_DAY_MS : 1));
 }
 
+// Every query parameter the developer review routes accept.
 const REVIEW_QUERY = ['gameId', 'minRating', 'maxRating', 'from', 'to', 'hasText', 'sort', 'page', 'limit'];
 
 // Parse and validate the developer review filters (PBI-33). Every problem is reported
@@ -95,6 +106,7 @@ const REVIEW_QUERY = ['gameId', 'minRating', 'maxRating', 'from', 'to', 'hasText
 function parseReviewQuery(query, { allowGameId }) {
   const fields = {};
   const allowed = allowGameId ? REVIEW_QUERY : REVIEW_QUERY.filter(name => name !== 'gameId');
+  // Runs one parameter's parser and records its error instead of stopping at it.
   const read = (name, parse) => {
     try {
       return parse();
@@ -139,6 +151,7 @@ function parseReviewQuery(query, { allowGameId }) {
   return filters;
 }
 
+// One page of reviews for the given games, with each reviewer and game title attached.
 async function listReviews(gameIds, filters) {
   const options = { ...filters };
   delete options.gameId;
@@ -156,6 +169,7 @@ async function listReviews(gameIds, filters) {
   };
 }
 
+// The required removal reason from the request body, trimmed, 1-500 characters.
 function reasonParam(req) {
   const reason = req.is('application/json') ? req.body?.reason : undefined;
   if (typeof reason !== 'string' || !reason.trim() || reason.trim().length > MAX_TEXT) {
@@ -165,13 +179,15 @@ function reasonParam(req) {
   return reason.trim();
 }
 
+// Builds the router mounted at /api for developer requests and the /dev dashboard.
 function createDevelopersRouter({ requireAuth }) {
   const router = Router();
   // Every route here needs a developer account. Not router.use(): this router is
   // mounted at /api itself, so that would guard every other route too.
   const developerAccount = [requireAuth, requireDeveloperRole];
 
-  // Ask to be recognized as a developer of a game (PBI-32, TC-DEV-01).
+  // POST /api/games/:id/developer-requests: ask to be recognized as a developer of a
+  // game (PBI-32, TC-DEV-01). One request per game; 409 if one already exists.
   router.post('/games/:id/developer-requests', developerAccount, async (req, res) => {
     const gameId = objectIdParam(req.params.id, 'game id');
     const justification = req.is('application/json') ? req.body?.justification : undefined;
@@ -184,7 +200,7 @@ function createDevelopersRouter({ requireAuth }) {
     try {
       request = await GameDeveloper.create({ user: req.session.userId, game: gameId, justification: justification.trim() });
     } catch (error) {
-      if (error.code !== 11000) throw error;
+      if (error.code !== DUPLICATE_KEY) throw error;
       const existing = await GameDeveloper.findOne({ user: req.session.userId, game: gameId }).lean();
       throw new HttpError(409, 'DEVELOPER_REQUEST_EXISTS',
         `You already have a${existing?.status === 'approved' ? 'n' : ''} ${existing?.status ?? 'pending'} developer request for this game.`);
@@ -192,21 +208,22 @@ function createDevelopersRouter({ requireAuth }) {
     res.status(201).json({ request: ownRequest(request) });
   });
 
-  // The caller's own request for a game, or null.
+  // GET /api/games/:id/developer-requests/me: the caller's own request for a game, or null.
   router.get('/games/:id/developer-requests/me', developerAccount, async (req, res) => {
     const gameId = objectIdParam(req.params.id, 'game id');
     const request = await GameDeveloper.findOne({ user: req.session.userId, game: gameId }).lean();
     res.json({ request: request ? ownRequest(request) : null });
   });
 
-  // Games the caller is an approved developer of, by title.
+  // GET /api/dev/games: games the caller is an approved developer of, by title.
   router.get('/dev/games', developerAccount, async (req, res) => {
     const games = await Game.find({ _id: { $in: await approvedGameIds(req.session.userId) } })
       .sort({ title: 1, _id: 1 }).lean();
     res.json({ games: games.map(gameSummary) });
   });
 
-  // Reviews across all of the caller's games, optionally narrowed with gameId.
+  // GET /api/dev/reviews: reviews across all of the caller's games, optionally narrowed
+  // with gameId and the PBI-33 filters (rating range, dates, has text, sort).
   router.get('/dev/reviews', developerAccount, async (req, res) => {
     const filters = parseReviewQuery(req.query, { allowGameId: true });
     const gameIds = await approvedGameIds(req.session.userId);
@@ -214,13 +231,16 @@ function createDevelopersRouter({ requireAuth }) {
     res.json(await listReviews(filters.gameId ? [filters.gameId] : gameIds, filters));
   });
 
+  // GET /api/dev/games/:id/reviews: the same filters for one game the caller develops.
   router.get('/dev/games/:id/reviews', requireAuth, requireDeveloper('id'), async (req, res) => {
     const filters = parseReviewQuery(req.query, { allowGameId: false });
     if (!await Game.exists({ _id: req.params.id })) throw new HttpError(404, 'GAME_NOT_FOUND', 'Game not found.');
     res.json(await listReviews([req.params.id], filters));
   });
 
-  // Soft-delete a review that breaks the guidelines (PBI-32, TC-DEV-02).
+  // DELETE /api/dev/reviews/:reviewId: soft-delete a review that breaks the guidelines
+  // (PBI-32, TC-DEV-02). The record stays so its author can see the reason, but it no
+  // longer appears publicly or counts toward the game's rating.
   router.delete('/dev/reviews/:reviewId', developerAccount, async (req, res) => {
     const reviewId = objectIdParam(req.params.reviewId, 'review id');
     const reason = reasonParam(req);

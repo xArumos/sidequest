@@ -1,20 +1,28 @@
+// Game catalog import from IGDB (`npm run import:games`): fetches popular games page by
+// page, maps them to our Game model, upserts them, and can backfill missing covers.
 const { igdbCoverUrl } = require('./igdbCover');
+// IGDB's maximum number of results per query.
 const MAX_PAGE_SIZE = 500;
 // Steam's id in IGDB's external game sources. IGDB is replacing `category` with
 // `external_game_source`, so accept either field.
 const STEAM_SOURCE = 1;
 
+// The IGDB fields mapIgdbGame reads; dotted names expand the referenced records.
 const FIELDS = [
   'name', 'slug', 'summary', 'first_release_date', 'cover.image_id', 'cover.url', 'genres.name', 'platforms.name',
   'external_games.uid', 'external_games.category', 'external_games.external_game_source',
 ];
 
+// The IGDB query (Apicalypse syntax) for one page of games, most-rated first.
 function popularGamesQuery({ limit, offset }) {
   // Popular, rated main releases only; version_parent excludes editions like "GOTY".
   return `fields ${FIELDS.join(',')}; where total_rating_count > 20 & version_parent = null; `
     + `sort total_rating_count desc; limit ${limit}; offset ${offset};`;
 }
 
+// Converts one IGDB game into our Game fields: genre and platform names, a normalized
+// cover URL, Steam app IDs (used to match Steam libraries) and the release date
+// converted from IGDB's Unix seconds.
 function mapIgdbGame(raw) {
   const isSteam = external => external.external_game_source === STEAM_SOURCE || external.category === STEAM_SOURCE;
   const game = {
@@ -62,12 +70,15 @@ async function importGames({ client, games, limit, log = () => {} }) {
   return imported;
 }
 
+// Re-fetches covers from IGDB for stored games and fixes any that are missing or stored
+// in an old format. With dryRun, only counts what would change. Returns the counts.
 async function backfillGameCovers({ client, games, dryRun = false, batchSize = 100 }) {
   if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > MAX_PAGE_SIZE) {
     throw new Error('Cover batch size must be between 1 and 500.');
   }
   const stats = { checked: 0, withCover: 0, withoutCover: 0, notReturned: 0, planned: 0, updated: 0 };
 
+  // Looks up covers for one batch of games in a single IGDB request and updates them.
   async function repairBatch(batch) {
     const ids = batch.map(game => game.igdbId);
     const rows = await client.query('games',

@@ -1,5 +1,9 @@
+// Server configuration, read once at startup from environment variables (the root
+// .env is loaded by `node --env-file-if-exists`). Bad values stop startup with a clear
+// message instead of failing later. Optional features (auth, Steam) are off when unset.
 const path = require('node:path');
 
+// Validates the environment and returns the config object used by index.js.
 function readConfig(env = process.env) {
   const portText = env.PORT ?? '5000';
   const port = Number(portText);
@@ -62,6 +66,7 @@ function readHostingConfig(env) {
   return hosting;
 }
 
+// Reads a whole number >= 1 from the environment, or the fallback when unset.
 function positiveInteger(env, name, fallback) {
   const text = env[name] ?? fallback;
   const value = Number(text);
