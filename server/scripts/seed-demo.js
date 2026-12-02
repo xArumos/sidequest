@@ -69,7 +69,7 @@ function loginRole(user) {
 }
 
 function builtInGameDocs() {
-  return BUILT_IN_GAMES.map(({ key, cover, releaseDate, ...fields }) => ({
+  return BUILT_IN_GAMES.map(({ key: _key, cover, releaseDate, ...fields }) => ({
     ...fields,
     coverUrl: `${COVER}/${cover}.jpg`,
     releaseDate: new Date(`${releaseDate}T00:00:00Z`),

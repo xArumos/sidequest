@@ -388,7 +388,7 @@ const BATCH_CONCURRENCY = 4;
 
 // Runs `task` on every item with at most `limit` running at once, in input order.
 async function mapLimit(items, limit, task) {
-  const results = new Array(items.length);
+  const results = Array.from({ length: items.length });
   let next = 0;
   async function worker() {
     while (next < items.length) {

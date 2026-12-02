@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Add new packages here (e.g. `server`) as they are created.
+        # Every package in the repo; add new ones here so CI lints, tests and builds them.
         package: [frontend, database, server]
     defaults:
       run:

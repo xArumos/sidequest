@@ -18,7 +18,8 @@
     "set:admin": "node --env-file-if-exists=../.env scripts/set-admin.js",
     "set:role": "node --env-file-if-exists=../.env scripts/set-role.js",
     "seed:demo": "node --env-file-if-exists=../.env scripts/seed-demo.js",
-    "steam-coverage": "node --env-file-if-exists=../.env scripts/steam-coverage.js"
+    "steam-coverage": "node --env-file-if-exists=../.env scripts/steam-coverage.js",
+    "lint": "oxlint"
   },
   "dependencies": {
     "connect-mongo": "^6.0.0",
@@ -31,6 +32,7 @@
     "sidequest-database": "file:../database"
   },
   "devDependencies": {
-    "mongodb-memory-server": "^11.3.0"
+    "mongodb-memory-server": "^11.3.0",
+    "oxlint": "^1.96.0"
   }
 }
