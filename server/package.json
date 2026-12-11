@@ -32,7 +32,7 @@
     "sidequest-database": "file:../database"
   },
   "devDependencies": {
-    "mongodb-memory-server": "^11.3.0",
+    "mongodb-memory-server": "^12.0.0",
     "oxlint": "^1.96.0"
   }
 }
