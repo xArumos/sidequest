@@ -12,7 +12,7 @@
     "lint": "oxlint"
   },
   "dependencies": {
-    "mongoose": "^9.12.3"
+    "mongoose": "^9.13.5"
   },
   "devDependencies": {
     "mongodb-memory-server": "^11.3.0",
